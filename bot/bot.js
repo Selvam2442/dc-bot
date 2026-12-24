@@ -41,7 +41,9 @@ const CLIENT_ID = (process.env.CLIENT_ID || '').trim();
 const GUILD_ID = (process.env.GUILD_ID || '').trim();
 const OWNER_ID = (process.env.OWNER_ID || '').trim();
 const SHOP_NAME = (process.env.SHOP_NAME || 'Artist Selvam').trim();
+const WEBSITE_URL = (process.env.WEBSITE_URL || 'https://dc-bot-rho.vercel.app').trim();
 const TARGET_BOT_NAME = "selvam's slave";
+const PREMIUM_STYLE_VERSION = 2;
 
 const HAS_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 
@@ -58,6 +60,7 @@ const DEFAULT_CONFIG = {
   setupCompleted: false,
   setupGuildId: null,
   avatarApplied: false,
+  styleVersion: 1,
   ticketCounter: 0,
   roles: {
     adminRoleId: null,
@@ -319,9 +322,10 @@ async function resolveTextChannel(guild, channelId, fallbackName) {
     }
   }
   if (fallbackName) {
+    const target = fallbackName.toLowerCase();
     return (
       guild.channels.cache.find(
-        (ch) => ch.name.toLowerCase() === fallbackName.toLowerCase() && ch.isTextBased()
+        (ch) => ch.isTextBased() && ch.name.toLowerCase().includes(target)
       ) || null
     );
   }
@@ -530,6 +534,11 @@ const commands = [
     .addBooleanOption((opt) =>
       opt.setName('ping_everyone').setDescription('Mention @everyone with this announcement').setRequired(false)
     ),
+
+  new SlashCommandBuilder()
+    .setName('rebrand')
+    .setDescription('Upgrade server channels, roles, and embeds to the premium emoji style.')
+    .setDMPermission(false),
 ];
 
 // ---------------------------------------------------------------------------
@@ -586,18 +595,290 @@ async function applyBotIdentity() {
   }
 }
 
+function buildRulesEmbed() {
+  return new EmbedBuilder()
+    .setColor(0xff1f3d)
+    .setTitle(`📜  ${SHOP_NAME.toUpperCase()}  •  STUDIO RULES & TERMS`)
+    .setDescription(
+      '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+        'Welcome to our custom Minecraft map art studio. Please follow these guidelines to keep every commission smooth and professional.'
+    )
+    .addFields(
+      {
+        name: '🛡️  01 • Respect Everyone',
+        value: 'Treat all clients, artists, and staff with respect. Harassment, hate speech, or toxicity results in an instant ban.',
+      },
+      {
+        name: '🚫  02 • No Spam or Self-Promotion',
+        value: 'No unsolicited server invites, ads, or DM promotions inside the community.',
+      },
+      {
+        name: '🎨  03 • Serious Commissions Only',
+        value: 'Only open an order ticket when you are ready to discuss specs, reference art, and pricing.',
+      },
+      {
+        name: '📐  04 • Clear Reference Material',
+        value: 'Share high-resolution reference links, exact grid size (`1×1`, `2×2`, etc.), style (`Flat` / `Staircase`), and delivery format.',
+      },
+      {
+        name: '⚡  05 • Verified Delivery & Showcase',
+        value: `Every completed commission is logged and displayed in our live portfolio: [Open Showcase Website](${WEBSITE_URL})`,
+      }
+    )
+    .setFooter({ text: `${SHOP_NAME}  •  Official Studio Guidelines` })
+    .setTimestamp();
+}
+
+function buildPricingEmbed(orderHereChannelId) {
+  const orderMention = orderHereChannelId ? `<#${orderHereChannelId}>` : '`#🛒・order-here`';
+  return new EmbedBuilder()
+    .setColor(0xff1f3d)
+    .setTitle(`💎  ${SHOP_NAME.toUpperCase()}  •  COMMISSION PRICING GUIDE`)
+    .setDescription(
+      '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+        'Hand-tuned color palettes, razor-sharp contrast, and clean block selection — built for survival servers, lobbies, and collectors.'
+    )
+    .addFields(
+      {
+        name: '🗺️  Map Sizes',
+        value:
+          '▸ **1×1 Icon** (`128×128 px`) — Logos, PFPs, emblems\n' +
+          '▸ **2×2 Poster** (`256×256 px`) — Anime, portraits, artwork\n' +
+          '▸ **3×2 / 4×3 Mural** — Widescreen scenes & wall displays\n' +
+          '▸ **Custom Grid** — Any size tailored to your build',
+        inline: false,
+      },
+      {
+        name: '🎨  Build Styles',
+        value:
+          '▸ **Flat** — Clean, fast, classic 1-layer map palette\n' +
+          '▸ **Staircase** — Deep 3D height shading & highest color accuracy',
+        inline: false,
+      },
+      {
+        name: '📦  Delivery Formats',
+        value: '▸ `In-game`  •  `.litematic`  •  `.nbt`  •  `World Download`',
+        inline: false,
+      },
+      {
+        name: '🔥  Ready for a Quote?',
+        value: `Open a private ticket in ${orderMention} and share your reference image — our team responds fast!\n🌐 Browse finished pieces: ${WEBSITE_URL}`,
+        inline: false,
+      }
+    )
+    .setFooter({ text: `${SHOP_NAME}  •  Custom Quotes Confirmed Inside Your Ticket` })
+    .setTimestamp();
+}
+
+function buildOrderDeskPayload() {
+  const embed = new EmbedBuilder()
+    .setColor(0xff1f3d)
+    .setTitle(`🛒  ORDER CUSTOM MINECRAFT MAP ART`)
+    .setDescription(
+      '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+        `Commission museum-grade Minecraft map art from **${SHOP_NAME}**.\n\n` +
+        '**How It Works:**\n' +
+        '> `1️⃣`  Click **Create Order Ticket** below & fill the quick form\n' +
+        '> `2️⃣`  Receive your custom quote inside a private staff channel\n' +
+        '> `3️⃣`  Preview your artwork before final delivery\n' +
+        '> `4️⃣`  Get your map delivered + featured in our live showcase!\n\n' +
+        '**We Accept:** `1×1` • `2×2` • `3×2` • `Custom`  |  `Flat` & `Staircase`\n' +
+        '**Formats:** `In-game` • `.litematic` • `.nbt` • `World Download`'
+    )
+    .setFooter({ text: `${SHOP_NAME}  •  Private Ticket Support  •  Verified Showcase` })
+    .setTimestamp();
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('open_order_modal')
+      .setLabel('Create Order Ticket')
+      .setStyle(ButtonStyle.Danger)
+      .setEmoji('🎨'),
+    new ButtonBuilder()
+      .setLabel('Live Showcase')
+      .setStyle(ButtonStyle.Link)
+      .setURL(WEBSITE_URL)
+      .setEmoji('🌐')
+  );
+
+  return { embeds: [embed], components: [row] };
+}
+
+async function clearOldBotMessages(channel, botUserId) {
+  if (!channel || !channel.isTextBased()) return;
+  try {
+    const msgs = await channel.messages.fetch({ limit: 20 });
+    for (const msg of msgs.values()) {
+      if (msg.author && msg.author.id === botUserId) {
+        await msg.delete().catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.warn(`[Rebrand] Could not clear old bot messages in #${channel.name}:`, err.message);
+  }
+}
+
+async function applyPremiumStyle(guild, config, reason = 'Premium server rebrand') {
+  const results = [];
+  const errors = [];
+
+  const rolePlans = [
+    { id: config.roles.adminRoleId, name: '👑 Owner', color: 0xff1f3d },
+    { id: config.roles.customerRoleId, name: '🎨 Client', color: 0x94a3b8 },
+    { id: config.roles.vipRoleId, name: '💎 VIP Collector', color: 0xf59e0b },
+  ];
+
+  for (const plan of rolePlans) {
+    if (!plan.id) continue;
+    try {
+      const role = guild.roles.cache.get(plan.id) || (await guild.roles.fetch(plan.id));
+      if (role) {
+        await role.edit({ name: plan.name, color: plan.color, hoist: true }, reason);
+        results.push(`Role → ${plan.name}`);
+      }
+    } catch (err) {
+      errors.push(`Role ${plan.name}: ${err.message}`);
+    }
+  }
+
+  const channelPlans = [
+    {
+      id: config.channels.welcomeId,
+      name: '👋・welcome',
+      topic: `✨ Welcome to ${SHOP_NAME} — Custom Minecraft Map Art Studio • ${WEBSITE_URL}`,
+    },
+    {
+      id: config.channels.rulesId,
+      name: '📜・rules',
+      topic: `📜 Official studio rules & commission guidelines for ${SHOP_NAME}`,
+    },
+    {
+      id: config.channels.pricingId,
+      name: '💎・pricing',
+      topic: `💎 Sizes (1x1, 2x2, 3x2, Custom), Flat & Staircase styles, and delivery options`,
+    },
+    {
+      id: config.channels.showcaseId,
+      name: '🖼️・showcase',
+      topic: `🖼️ Verified completed map art • Live website gallery: ${WEBSITE_URL}`,
+    },
+    {
+      id: config.channels.generalId,
+      name: '💬・general',
+      topic: `💬 Hang out, share ideas & talk Minecraft map art!`,
+    },
+    {
+      id: config.channels.orderHereId,
+      name: '🛒・order-here',
+      topic: `🛒 Click "Create Order Ticket" below to commission custom map art`,
+    },
+    {
+      id: config.channels.orderLogsId,
+      name: '🛡️・order-logs',
+      topic: `🛡️ Private staff audit log • Ticket open, claim, complete & close events`,
+    },
+  ];
+
+  const categoryRenames = new Map();
+
+  for (const plan of channelPlans) {
+    if (!plan.id) continue;
+    try {
+      const ch = guild.channels.cache.get(plan.id) || (await guild.channels.fetch(plan.id));
+      if (!ch) continue;
+      await ch.edit({ name: plan.name, topic: plan.topic }, reason);
+      results.push(`Channel → #${plan.name}`);
+
+      if (ch.parentId) {
+        if (plan.id === config.channels.welcomeId) categoryRenames.set(ch.parentId, '📌 ┃ INFORMATION');
+        if (plan.id === config.channels.generalId) categoryRenames.set(ch.parentId, '💬 ┃ COMMUNITY');
+        if (plan.id === config.channels.orderHereId) categoryRenames.set(ch.parentId, '🛒 ┃ ORDER DESK');
+        if (plan.id === config.channels.orderLogsId) categoryRenames.set(ch.parentId, '🛡️ ┃ STAFF LOGS');
+      }
+    } catch (err) {
+      errors.push(`Channel ${plan.name}: ${err.message}`);
+    }
+  }
+
+  if (config.channels.activeOrdersCategoryId) {
+    categoryRenames.set(config.channels.activeOrdersCategoryId, '🔒 ┃ ACTIVE ORDERS');
+  }
+
+  for (const [catId, catName] of categoryRenames.entries()) {
+    try {
+      const cat = guild.channels.cache.get(catId) || (await guild.channels.fetch(catId));
+      if (cat) {
+        await cat.edit({ name: catName }, reason);
+        results.push(`Category → ${catName}`);
+      }
+    } catch (err) {
+      errors.push(`Category ${catName}: ${err.message}`);
+    }
+  }
+
+  // Refresh panel embeds cleanly (deletes only previous bot-authored messages)
+  const rulesCh = await resolveTextChannel(guild, config.channels.rulesId, 'rules');
+  if (rulesCh) {
+    await clearOldBotMessages(rulesCh, client.user.id);
+    await rulesCh.send({ embeds: [buildRulesEmbed()] }).catch((err) => errors.push(`Rules embed: ${err.message}`));
+  }
+
+  const pricingCh = await resolveTextChannel(guild, config.channels.pricingId, 'pricing');
+  if (pricingCh) {
+    await clearOldBotMessages(pricingCh, client.user.id);
+    await pricingCh
+      .send({ embeds: [buildPricingEmbed(config.channels.orderHereId)] })
+      .catch((err) => errors.push(`Pricing embed: ${err.message}`));
+  }
+
+  const orderHereCh = await resolveTextChannel(guild, config.channels.orderHereId, 'order-here');
+  if (orderHereCh) {
+    await clearOldBotMessages(orderHereCh, client.user.id);
+    await orderHereCh.send(buildOrderDeskPayload()).catch((err) => errors.push(`Order embed: ${err.message}`));
+  }
+
+  config.styleVersion = PREMIUM_STYLE_VERSION;
+  await saveConfig(config);
+
+  return { results, errors };
+}
+
+async function handleRebrandCommand(interaction) {
+  const config = await loadConfig();
+  if (!isAdminMember(interaction.member, interaction.user.id, config)) {
+    return interaction.reply({
+      content: '⛔ Unauthorized. Only Owner / Admin staff can run `/rebrand`.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const { results, errors } = await applyPremiumStyle(
+    interaction.guild,
+    config,
+    `/rebrand by ${interaction.user.tag}`
+  );
+
+  let reply = `✨ **Premium server rebrand complete!** (${results.length} updates applied)\n`;
+  if (errors.length > 0) {
+    reply += `\n⚠️ **Warnings:**\n${errors.map((e) => `• ${e}`).join('\n')}`;
+  }
+  return interaction.editReply({ content: reply.slice(0, 1950) });
+}
+
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(`[Daemon] Logged in as ${readyClient.user.tag} (${readyClient.user.id})`);
   console.log(`[Storage] Vercel Blob enabled: ${HAS_BLOB}`);
 
   try {
-    readyClient.user.setActivity(`Custom Map Art • ${SHOP_NAME}`, { type: 3 });
+    readyClient.user.setActivity(`🎨 Custom Map Art • ${SHOP_NAME}`, { type: 3 });
   } catch {
     // Non-fatal
   }
 
   // Ensure initial state is seeded in Vercel Blob
-  await Promise.all([loadConfig(), loadOrders()]);
+  const [config] = await Promise.all([loadConfig(), loadOrders()]);
   await writeHeartbeat(true);
 
   if (heartbeatTimer) clearInterval(heartbeatTimer);
@@ -609,6 +890,31 @@ client.once(Events.ClientReady, async (readyClient) => {
 
   await applyBotIdentity();
   await registerSlashCommands();
+
+  // Automatically apply the v2 premium emoji rebrand once if setup is complete
+  if (config.setupCompleted && (Number(config.styleVersion) || 0) < PREMIUM_STYLE_VERSION) {
+    const targetGuildId = config.setupGuildId || GUILD_ID;
+    if (targetGuildId) {
+      try {
+        const guild =
+          readyClient.guilds.cache.get(targetGuildId) || (await readyClient.guilds.fetch(targetGuildId));
+        if (guild) {
+          console.log(`[Rebrand] Applying premium emoji style v${PREMIUM_STYLE_VERSION} to ${guild.name}...`);
+          const { results, errors } = await applyPremiumStyle(
+            guild,
+            config,
+            'Automatic premium emoji rebrand v2'
+          );
+          console.log(
+            `[Rebrand] Done: ${results.length} updates applied, ${errors.length} warning(s).`
+          );
+          if (errors.length > 0) console.warn('[Rebrand] Warnings:', errors.join(' | '));
+        }
+      } catch (err) {
+        console.warn('[Rebrand] Automatic upgrade skipped:', err.message);
+      }
+    }
+  }
 });
 
 client.on(Events.ShardDisconnect, () => {
@@ -641,21 +947,23 @@ client.on(Events.GuildMemberAdd, async (member) => {
   const orderRef = config.channels.orderHereId ? `<#${config.channels.orderHereId}>` : '`#order-here`';
 
   const welcomeEmbed = new EmbedBuilder()
-    .setColor(COLORS.red)
-    .setTitle(`Welcome to ${SHOP_NAME}!`)
+    .setColor(0xff1f3d)
+    .setTitle(`✨  WELCOME TO ${SHOP_NAME.toUpperCase()}!`)
     .setDescription(
-      `Hey ${member}, welcome to the official **${SHOP_NAME}** custom Minecraft map art studio.\n\n` +
-        `You are member **#${member.guild.memberCount}**.\n\n` +
-        `• Read our guidelines in ${rulesRef}\n` +
-        `• Browse completed pieces in ${showcaseRef}\n` +
-        `• Ready to commission your own map art? Open a ticket in ${orderRef}`
+      '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
+        `Hey ${member}, welcome to the official **${SHOP_NAME}** custom Minecraft map art studio!\n\n` +
+        `▸ 👥  Member **#${member.guild.memberCount}**\n` +
+        `▸ 📜  Read the rules in ${rulesRef}\n` +
+        `▸ 🖼️  Browse verified builds in ${showcaseRef}\n` +
+        `▸ 🛒  Place a custom order in ${orderRef}\n` +
+        `▸ 🌐  Live Showcase: [Click here](${WEBSITE_URL})`
     )
     .setThumbnail(member.user.displayAvatarURL({ extension: 'png', size: 256 }))
-    .setFooter({ text: `${SHOP_NAME} • Member #${member.guild.memberCount}` })
+    .setFooter({ text: `${SHOP_NAME}  •  Member #${member.guild.memberCount}` })
     .setTimestamp();
 
   await welcomeChannel
-    .send({ content: `Welcome ${member}!`, embeds: [welcomeEmbed] })
+    .send({ content: `👋 Welcome ${member}!`, embeds: [welcomeEmbed] })
     .catch((err) => console.warn('[Welcome] Could not send welcome message:', err.message));
 });
 
@@ -1137,7 +1445,7 @@ async function handleOrderModalSubmit(interaction) {
   const ticketNum = String(config.ticketCounter).padStart(4, '0');
   await saveConfig(config);
 
-  const channelName = `order-${ticketNum}-${sanitizeChannelSlug(interaction.user.username)}`;
+  const channelName = `🎨・order-${ticketNum}-${sanitizeChannelSlug(interaction.user.username)}`;
   const topic = [
     `buyerId:${interaction.user.id}`,
     `size:${sanitizeTopicField(mapSize, 40)}`,
@@ -1193,7 +1501,7 @@ async function handleOrderModalSubmit(interaction) {
   if (parentCategoryId && !guild.channels.cache.has(parentCategoryId)) parentCategoryId = null;
   if (!parentCategoryId) {
     const found = guild.channels.cache.find(
-      (c) => c.type === ChannelType.GuildCategory && c.name.toUpperCase() === 'ACTIVE ORDERS'
+      (c) => c.type === ChannelType.GuildCategory && c.name.toUpperCase().includes('ACTIVE ORDERS')
     );
     if (found) parentCategoryId = found.id;
   }
@@ -1508,6 +1816,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       if (interaction.commandName === 'setup') return await handleSetupCommand(interaction);
       if (interaction.commandName === 'addorder') return await handleAddOrderCommand(interaction);
       if (interaction.commandName === 'announce') return await handleAnnounceCommand(interaction);
+      if (interaction.commandName === 'rebrand') return await handleRebrandCommand(interaction);
     } else if (interaction.isButton()) {
       if (interaction.customId === 'open_order_modal') return await handleOpenOrderModal(interaction);
       if (interaction.customId === 'ticket_claim') return await handleClaimTicket(interaction);
