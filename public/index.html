@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Artist Selvam — Custom Minecraft Map Art Showcase</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --bg-void: #070709;
+      --bg-surface: rgba(18, 18, 23, 0.68);
+      --bg-surface-strong: rgba(24, 24, 31, 0.85);
+      --border-glass: rgba(255, 255, 255, 0.08);
+      --border-red: rgba(229, 9, 20, 0.38);
+      --neon-red: #ff1f3d;
+      --crimson: #e50914;
+      --deep-red: #8f0a12;
+      --text-primary: #f5f5f7;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --status-online: #22c55e;
+      --status-offline: #ef4444;
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --radius-sm: 10px;
+      --shadow-red: 0 0 32px rgba(229, 9, 20, 0.28);
+      --shadow-card: 0 18px 40px rgba(0, 0, 0, 0.52);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-void);
+      color: var(--text-primary);
+      min-height: 100vh;
+      overflow-x: hidden;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Ambient Red-Black Neon Backdrop */
+    .bg-atmosphere {
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      background:
+        radial-gradient(60% 45% at 15% 0%, rgba(229, 9, 20, 0.22), transparent 65%),
+        radial-gradient(50% 40% at 88% 12%, rgba(255, 31, 61, 0.14), transparent 60%),
+        radial-gradient(55% 45% at 50% 100%, rgba(143, 10, 18, 0.2), transparent 68%),
+        #070709;
+    }
+
+    .bg-grid {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(ellipse 80% 70% at 50% 20%, #000 40%, transparent 100%);
+      pointer-events: none;
+    }
+
+    .container {
+      width: min(1240px, 100% - 32px);
+      margin: 0 auto;
+    }
+
+    /* Glass Navbar */
+    .navbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: rgba(7, 7, 9, 0.72);
+      border-bottom: 1px solid var(--border-glass);
+    }
+
+    .navbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 0;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text-primary);
+    }
+
+    .brand-mark {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      font-size: 1rem;
+      letter-spacing: -0.02em;
+      color: #fff;
+      background: linear-gradient(135deg, var(--neon-red), var(--deep-red));
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 0 22px rgba(255, 31, 61, 0.45);
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .brand-name {
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      font-size: 1.08rem;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+
+    .brand-sub {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-top: 2px;
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-glass);
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--status-offline);
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.7);
+      transition: background 0.3s ease, box-shadow 0.3s ease;
+    }
+
+    .status-pill.online {
+      border-color: rgba(34, 197, 94, 0.3);
+      color: #dcfce7;
+    }
+
+    .status-pill.online .status-dot {
+      background: var(--status-online);
+      box-shadow: 0 0 12px rgba(34, 197, 94, 0.9);
+      animation: pulse-dot 2s infinite;
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.22); opacity: 0.75; }
+    }
+
+    .btn-discord {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--neon-red), #b91c1c);
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 0.88rem;
+      text-decoration: none;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      box-shadow: var(--shadow-red);
+      transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+      white-space: nowrap;
+    }
+
+    .btn-discord:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 0 38px rgba(255, 31, 61, 0.5);
+      filter: brightness(1.06);
+    }
+
+    .btn-discord svg {
+      width: 17px;
+      height: 17px;
+      fill: currentColor;
+    }
+
+    /* Hero Section */
+    .hero {
+      padding: 48px 0 30px;
+      text-align: center;
+    }
+
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(229, 9, 20, 0.12);
+      border: 1px solid var(--border-red);
+      color: #ff8b97;
+      font-size: 0.76rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 18px;
+    }
+
+    .hero h1 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: clamp(2.1rem, 5.5vw, 4rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.06;
+      max-width: 820px;
+      margin: 0 auto 14px;
+    }
+
+    .hero h1 span {
+      background: linear-gradient(95deg, #ffffff 0%, #ff6b7a 45%, var(--neon-red) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero-desc {
+      max-width: 620px;
+      margin: 0 auto 28px;
+      color: var(--text-secondary);
+      font-size: clamp(0.95rem, 1.8vw, 1.08rem);
+    }
+
+    .hero-cta-row {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 34px;
+    }
+
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-glass);
+      color: var(--text-primary);
+      text-decoration: none;
+      font-size: 0.88rem;
+      font-weight: 500;
+      backdrop-filter: blur(12px);
+      transition: border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .btn-ghost:hover {
+      border-color: var(--border-red);
+      background: rgba(229, 9, 20, 0.12);
+    }
+
+    /* Stats Strip */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 36px;
+    }
+
+    @media (min-width: 760px) {
+      .stats-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 16px;
+      }
+    }
+
+    .stat-card {
+      background: var(--bg-surface);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border-glass);
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+      text-align: left;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .stat-card::before {
+      content: '';
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--neon-red), transparent);
+      opacity: 0.55;
+    }
+
+    .stat-label {
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .stat-value {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.7rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    .stat-value.red {
+      color: #ff4f62;
+      text-shadow: 0 0 22px rgba(255, 31, 61, 0.35);
+    }
+
+    .stat-value.online-text {
+      color: #4ade80;
+    }
+
+    .stat-value.offline-text {
+      color: #f87171;
+    }
+
+    /* Section Header & Filters */
+    .showcase-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+
+    .showcase-title-wrap h2 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .sync-meta {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .filter-bar {
+      display: inline-flex;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-glass);
+      backdrop-filter: blur(12px);
+    }
+
+    .filter-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 7px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .filter-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .filter-btn.active {
+      background: linear-gradient(135deg, var(--neon-red), #b91c1c);
+      color: #fff;
+      box-shadow: 0 0 18px rgba(255, 31, 61, 0.35);
+    }
+
+    /* Orders Grid */
+    .orders-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      padding-bottom: 64px;
+    }
+
+    @media (min-width: 640px) {
+      .orders-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 1024px) {
+      .orders-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 22px;
+      }
+    }
+
+    .order-card {
+      background: var(--bg-surface);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-glass);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-card);
+      transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .order-card:hover {
+      transform: translateY(-4px);
+      border-color: var(--border-red);
+      box-shadow: 0 22px 46px rgba(0, 0, 0, 0.65), 0 0 26px rgba(229, 9, 20, 0.22);
+    }
+
+    .card-media {
+      position: relative;
+      aspect-ratio: 16 / 10;
+      background: #0d0d11;
+      overflow: hidden;
+      cursor: zoom-in;
+    }
+
+    .card-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.35s ease;
+    }
+
+    .order-card:hover .card-media img {
+      transform: scale(1.04);
+    }
+
+    .order-id-badge {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(7, 7, 9, 0.82);
+      border: 1px solid var(--border-red);
+      color: #ff99a3;
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      backdrop-filter: blur(8px);
+    }
+
+    .card-date-badge {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(7, 7, 9, 0.76);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--text-secondary);
+      font-size: 0.72rem;
+      backdrop-filter: blur(8px);
+    }
+
+    .card-body {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1;
+    }
+
+    .card-title {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.12rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: var(--text-primary);
+      line-height: 1.25;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .spec-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid var(--border-glass);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-secondary);
+    }
+
+    .spec-badge.size {
+      color: #fca5a5;
+      border-color: rgba(229, 9, 20, 0.34);
+      background: rgba(229, 9, 20, 0.12);
+    }
+
+    .spec-badge.style {
+      color: #e4e4e7;
+      border-color: rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .card-notes {
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .buyer-row {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .buyer-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1.5px solid var(--border-red);
+      background: #141419;
+      flex-shrink: 0;
+    }
+
+    .buyer-meta {
+      min-width: 0;
+    }
+
+    .buyer-display {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .buyer-username {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Empty State */
+    .empty-state {
+      grid-column: 1 / -1;
+      text-align: center;
+      padding: 60px 24px;
+      background: var(--bg-surface);
+      border: 1px dashed rgba(229, 9, 20, 0.35);
+      border-radius: var(--radius-lg);
+      backdrop-filter: blur(16px);
+    }
+
+    .empty-icon {
+      font-size: 2.6rem;
+      margin-bottom: 12px;
+    }
+
+    .empty-state h3 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.25rem;
+      margin-bottom: 8px;
+    }
+
+    .empty-state p {
+      color: var(--text-secondary);
+      font-size: 0.92rem;
+      max-width: 440px;
+      margin: 0 auto 22px;
+    }
+
+    /* Lightbox Modal */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(5, 5, 7, 0.9);
+      backdrop-filter: blur(14px);
+    }
+
+    .lightbox.open {
+      display: flex;
+    }
+
+    .lightbox-inner {
+      position: relative;
+      max-width: min(960px, 100%);
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--bg-surface-strong);
+      border: 1px solid var(--border-red);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      box-shadow: 0 0 60px rgba(229, 9, 20, 0.25);
+    }
+
+    .lightbox img {
+      max-width: 100%;
+      max-height: 75vh;
+      border-radius: 12px;
+      object-fit: contain;
+      background: #0a0a0d;
+    }
+
+    .lightbox-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 4px;
+    }
+
+    .lightbox-caption {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 0.96rem;
+      color: var(--text-primary);
+    }
+
+    .lightbox-close {
+      border: 1px solid var(--border-glass);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .lightbox-close:hover {
+      border-color: var(--border-red);
+      background: rgba(229, 9, 20, 0.25);
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border-glass);
+      padding: 24px 0 36px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.82rem;
+    }
+
+    footer strong {
+      color: var(--text-secondary);
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-atmosphere"></div>
+  <div class="bg-grid"></div>
+
+  <header class="navbar">
+    <div class="container navbar-inner">
+      <a href="#top" class="brand">
+        <div class="brand-mark">AS</div>
+        <div class="brand-text">
+          <span class="brand-name" id="navShopName">Artist Selvam</span>
+          <span class="brand-sub">Minecraft Map Art Studio</span>
+        </div>
+      </a>
+
+      <div class="nav-actions">
+        <div class="status-pill" id="botStatusPill">
+          <span class="status-dot"></span>
+          <span id="botStatusText">Checking bot…</span>
+        </div>
+        <a
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn-discord"
+          id="navInviteBtn"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
+          </svg>
+          Order on Discord
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="top">
+    <section class="hero">
+      <div class="hero-eyebrow">Live Commission Gallery • Auto-Synced</div>
+      <h1>Custom <span>Minecraft Map Art</span> Built to Perfection</h1>
+      <p class="hero-desc">
+        High-contrast Flat &amp; Staircase map art commissions crafted by <strong id="heroShopName">Artist Selvam</strong>.
+        Delivered in-game, as <code>.litematic</code>, <code>.nbt</code>, or full world downloads.
+      </p>
+      <div class="hero-cta-row">
+        <a
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn-discord"
+          id="heroInviteBtn"
+        >
+          Order on Discord
+        </a>
+        <a href="#gallery" class="btn-ghost">View Completed Works ↓</a>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Completed Orders</div>
+          <div class="stat-value red" id="totalOrdersCount">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Discord Bot Status</div>
+          <div class="stat-value offline-text" id="statBotState">Offline</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Live Sync Interval</div>
+          <div class="stat-value">15s</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Supported Formats</div>
+          <div class="stat-value" style="font-size: 1.2rem; padding-top: 6px;">Flat &amp; Staircase</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery">
+      <div class="showcase-header">
+        <div class="showcase-title-wrap">
+          <h2>Verified Completed Showcase</h2>
+          <div class="sync-meta" id="lastSyncText">Syncing live from Discord…</div>
+        </div>
+
+        <div class="filter-bar" role="tablist" aria-label="Filter orders by style">
+          <button type="button" class="filter-btn active" data-filter="all">All</button>
+          <button type="button" class="filter-btn" data-filter="flat">Flat</button>
+          <button type="button" class="filter-btn" data-filter="staircase">Staircase</button>
+        </div>
+      </div>
+
+      <div class="orders-grid" id="ordersGrid">
+        <div class="empty-state">
+          <div class="empty-icon">🎨</div>
+          <h3>Loading showcase…</h3>
+          <p>Fetching the latest completed Minecraft map art orders from the server.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <strong id="footerShopName">Artist Selvam</strong> • Powered by <strong>selvam's slave</strong> Discord Bot &amp; Live Showcase API
+    </div>
+  </footer>
+
+  <!-- Image Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Map art preview">
+    <div class="lightbox-inner">
+      <img id="lightboxImg" src="" alt="" />
+      <div class="lightbox-footer">
+        <span class="lightbox-caption" id="lightboxCaption"></span>
+        <button type="button" class="lightbox-close" id="lightboxClose">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const REFRESH_INTERVAL_MS = 15000;
+      const FALLBACK_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
+
+      let cachedOrders = [];
+      let activeFilter = 'all';
+      let currentInviteUrl = '#';
+
+      const navShopName = document.getElementById('navShopName');
+      const heroShopName = document.getElementById('heroShopName');
+      const footerShopName = document.getElementById('footerShopName');
+      const navInviteBtn = document.getElementById('navInviteBtn');
+      const heroInviteBtn = document.getElementById('heroInviteBtn');
+      const botStatusPill = document.getElementById('botStatusPill');
+      const botStatusText = document.getElementById('botStatusText');
+      const statBotState = document.getElementById('statBotState');
+      const totalOrdersCount = document.getElementById('totalOrdersCount');
+      const lastSyncText = document.getElementById('lastSyncText');
+      const ordersGrid = document.getElementById('ordersGrid');
+      const filterButtons = document.querySelectorAll('.filter-btn');
+
+      const lightbox = document.getElementById('lightbox');
+      const lightboxImg = document.getElementById('lightboxImg');
+      const lightboxCaption = document.getElementById('lightboxCaption');
+      const lightboxClose = document.getElementById('lightboxClose');
+
+      function safeUrl(url, fallback) {
+        if (typeof url !== 'string' || !url.trim()) return fallback;
+        try {
+          const parsed = new URL(url.trim());
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.href;
+          }
+          return fallback;
+        } catch {
+          return fallback;
+        }
+      }
+
+      function formatDate(iso) {
+        if (!iso) return '—';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return '—';
+        return d.toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        });
+      }
+
+      function openLightbox(src, caption) {
+        lightboxImg.src = src;
+        lightboxImg.alt = caption;
+        lightboxCaption.textContent = caption;
+        lightbox.classList.add('open');
+      }
+
+      function closeLightbox() {
+        lightbox.classList.remove('open');
+        lightboxImg.src = '';
+      }
+
+      lightboxClose.addEventListener('click', closeLightbox);
+      lightbox.addEventListener('click', (e) => {
+        if (e.target === lightbox) closeLightbox();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeLightbox();
+      });
+
+      function renderOrders() {
+        const filtered = cachedOrders.filter((order) => {
+          if (activeFilter === 'all') return true;
+          const styleVal = String(order.style || '').toLowerCase();
+          return styleVal.includes(activeFilter);
+        });
+
+        ordersGrid.textContent = '';
+
+        if (filtered.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-state';
+
+          const icon = document.createElement('div');
+          icon.className = 'empty-icon';
+          icon.textContent = '🎨';
+
+          const heading = document.createElement('h3');
+          heading.textContent =
+            cachedOrders.length === 0 ? 'No completed orders yet' : 'No orders match this filter';
+
+          const copy = document.createElement('p');
+          copy.textContent =
+            cachedOrders.length === 0
+              ? 'Orders completed inside Discord automatically appear here in real time. Be the first to commission a custom map art piece!'
+              : 'Try switching back to "All" to see every completed map art commission.';
+
+          const cta = document.createElement('a');
+          cta.href = currentInviteUrl;
+          cta.target = '_blank';
+          cta.rel = 'noopener noreferrer';
+          cta.className = 'btn-discord';
+          cta.textContent = 'Order on Discord';
+
+          empty.append(icon, heading, copy, cta);
+          ordersGrid.appendChild(empty);
+          return;
+        }
+
+        const fragment = document.createDocumentFragment();
+
+        for (const order of filtered) {
+          const card = document.createElement('article');
+          card.className = 'order-card';
+
+          const imgUrl = safeUrl(order.imageUrl, FALLBACK_AVATAR);
+          const buyer = order.buyer || {};
+          const buyerAvatarUrl = safeUrl(buyer.avatarUrl, FALLBACK_AVATAR);
+
+          const media = document.createElement('div');
+          media.className = 'card-media';
+          media.addEventListener('click', () => {
+            openLightbox(imgUrl, `${order.orderId || 'ORDER'} — ${order.title || 'Untitled Map Art'}`);
+          });
+
+          const img = document.createElement('img');
+          img.src = imgUrl;
+          img.alt = order.title || 'Completed Minecraft Map Art';
+          img.loading = 'lazy';
+          img.addEventListener('error', () => {
+            img.src = FALLBACK_AVATAR;
+          });
+
+          const idBadge = document.createElement('span');
+          idBadge.className = 'order-id-badge';
+          idBadge.textContent = order.orderId || 'ORDER';
+
+          const dateBadge = document.createElement('span');
+          dateBadge.className = 'card-date-badge';
+          dateBadge.textContent = formatDate(order.completedAt);
+
+          media.append(img, idBadge, dateBadge);
+
+          const body = document.createElement('div');
+          body.className = 'card-body';
+
+          const title = document.createElement('h3');
+          title.className = 'card-title';
+          title.textContent = order.title || 'Untitled Map Art';
+
+          const badgeRow = document.createElement('div');
+          badgeRow.className = 'badge-row';
+
+          const sizeBadge = document.createElement('span');
+          sizeBadge.className = 'spec-badge size';
+          sizeBadge.textContent = `Size: ${order.size || 'Custom'}`;
+
+          const styleBadge = document.createElement('span');
+          styleBadge.className = 'spec-badge style';
+          styleBadge.textContent = order.style || 'Custom';
+
+          badgeRow.append(sizeBadge, styleBadge);
+
+          if (order.deliveryFormat) {
+            const formatBadge = document.createElement('span');
+            formatBadge.className = 'spec-badge';
+            formatBadge.textContent = order.deliveryFormat;
+            badgeRow.appendChild(formatBadge);
+          }
+
+          body.append(title, badgeRow);
+
+          if (order.notes) {
+            const notes = document.createElement('p');
+            notes.className = 'card-notes';
+            notes.textContent = order.notes;
+            body.appendChild(notes);
+          }
+
+          const buyerRow = document.createElement('div');
+          buyerRow.className = 'buyer-row';
+
+          const avatar = document.createElement('img');
+          avatar.className = 'buyer-avatar';
+          avatar.src = buyerAvatarUrl;
+          avatar.alt = buyer.displayName || 'Customer avatar';
+          avatar.loading = 'lazy';
+          avatar.addEventListener('error', () => {
+            avatar.src = FALLBACK_AVATAR;
+          });
+
+          const buyerMeta = document.createElement('div');
+          buyerMeta.className = 'buyer-meta';
+
+          const buyerDisplay = document.createElement('div');
+          buyerDisplay.className = 'buyer-display';
+          buyerDisplay.textContent = buyer.displayName || buyer.username || 'Customer';
+
+          const buyerHandle = document.createElement('div');
+          buyerHandle.className = 'buyer-username';
+          buyerHandle.textContent = `@${buyer.username || 'unknown'}`;
+
+          buyerMeta.append(buyerDisplay, buyerHandle);
+          buyerRow.append(avatar, buyerMeta);
+          body.appendChild(buyerRow);
+
+          card.append(media, body);
+          fragment.appendChild(card);
+        }
+
+        ordersGrid.appendChild(fragment);
+      }
+
+      async function fetchOrders() {
+        try {
+          const res = await fetch('/api/orders', { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+
+          const shopName = data.shopName || 'Artist Selvam';
+          document.title = `${shopName} — Custom Minecraft Map Art Showcase`;
+          navShopName.textContent = shopName;
+          heroShopName.textContent = shopName;
+          footerShopName.textContent = shopName;
+
+          currentInviteUrl = safeUrl(data.inviteUrl, '#');
+          navInviteBtn.href = currentInviteUrl;
+          heroInviteBtn.href = currentInviteUrl;
+
+          const online = Boolean(data.botOnline);
+          botStatusPill.classList.toggle('online', online);
+          botStatusText.textContent = online ? 'Bot Online' : 'Bot Offline';
+          statBotState.textContent = online ? 'Online' : 'Offline';
+          statBotState.classList.toggle('online-text', online);
+          statBotState.classList.toggle('offline-text', !online);
+
+          totalOrdersCount.textContent = String(Number(data.totalOrders) || 0);
+
+          cachedOrders = Array.isArray(data.orders) ? data.orders : [];
+          renderOrders();
+
+          lastSyncText.textContent = `Last synced at ${new Date().toLocaleTimeString()} • Auto-refreshes every 15s`;
+        } catch (err) {
+          botStatusPill.classList.remove('online');
+          botStatusText.textContent = 'Sync Error';
+          lastSyncText.textContent = `Could not reach /api/orders (${err.message}). Retrying in 15s…`;
+        }
+      }
+
+      filterButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          filterButtons.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeFilter = btn.dataset.filter || 'all';
+          renderOrders();
+        });
+      });
+
+      fetchOrders();
+      setInterval(fetchOrders, REFRESH_INTERVAL_MS);
+    })();
+  </script>
+</body>
+</html>
