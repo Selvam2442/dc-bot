@@ -41,9 +41,9 @@ const CLIENT_ID = (process.env.CLIENT_ID || '').trim();
 const GUILD_ID = (process.env.GUILD_ID || '').trim();
 const OWNER_ID = (process.env.OWNER_ID || '').trim();
 const SHOP_NAME = (process.env.SHOP_NAME || 'Artist Selvam').trim();
-const WEBSITE_URL = (process.env.WEBSITE_URL || 'https://dc-bot-rho.vercel.app').trim();
+const WEBSITE_URL = (process.env.WEBSITE_URL || 'https://selvam-map-arts.vercel.app').trim().replace(/\/+$/, '');
 const TARGET_BOT_NAME = "selvam's slave";
-const PREMIUM_STYLE_VERSION = 4;
+const PREMIUM_STYLE_VERSION = 5;
 
 const HAS_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 
@@ -1239,12 +1239,42 @@ client.once(Events.ClientReady, async (readyClient) => {
               const voiceRes = await ensureVoiceLounge(guild, config, 'Automatic Voice Lounge v3');
               console.log(`[Voice] Done: ${voiceRes.results.length} channel(s) created, ${voiceRes.errors.length} warning(s).`);
             }
-            console.log(`[Admin] Setting up 📸・upload-images channel v${PREMIUM_STYLE_VERSION}...`);
-            const uploadRes = await ensureUploadImagesChannel(guild, config, 'Admin upload images channel v4');
+            if (currentStyle < 4) {
+              console.log(`[Admin] Setting up 📸・upload-images channel v4...`);
+              const uploadRes = await ensureUploadImagesChannel(guild, config, 'Admin upload images channel v4');
+              console.log(`[Admin] Done: ${uploadRes.results.length} update(s), ${uploadRes.errors.length} warning(s).`);
+            }
+            console.log(`[Links] Refreshing website URL links to ${WEBSITE_URL} (v${PREMIUM_STYLE_VERSION})...`);
+            const welcomeCh = await resolveTextChannel(guild, config.channels.welcomeId, 'welcome');
+            if (welcomeCh) {
+              await welcomeCh
+                .setTopic(`✨ Welcome to ${SHOP_NAME} — Custom Minecraft Map Art Studio • ${WEBSITE_URL}`)
+                .catch(() => {});
+            }
+            const showcaseCh = await resolveTextChannel(guild, config.channels.showcaseId, 'showcase');
+            if (showcaseCh) {
+              await showcaseCh
+                .setTopic(`🖼️ Verified completed map art • Live website gallery: ${WEBSITE_URL}`)
+                .catch(() => {});
+            }
+            const rulesCh = await resolveTextChannel(guild, config.channels.rulesId, 'rules');
+            if (rulesCh) {
+              await clearOldBotMessages(rulesCh, client.user.id);
+              await rulesCh.send({ embeds: [buildRulesEmbed()] }).catch(() => {});
+            }
+            const pricingCh = await resolveTextChannel(guild, config.channels.pricingId, 'pricing');
+            if (pricingCh) {
+              await clearOldBotMessages(pricingCh, client.user.id);
+              await pricingCh.send({ embeds: [buildPricingEmbed(config.channels.orderHereId)] }).catch(() => {});
+            }
+            const orderHereCh = await resolveTextChannel(guild, config.channels.orderHereId, 'order-here');
+            if (orderHereCh) {
+              await clearOldBotMessages(orderHereCh, client.user.id);
+              await orderHereCh.send(buildOrderDeskPayload()).catch(() => {});
+            }
             config.styleVersion = PREMIUM_STYLE_VERSION;
             await saveConfig(config);
-            console.log(`[Admin] Done: ${uploadRes.results.length} update(s), ${uploadRes.errors.length} warning(s).`);
-            if (uploadRes.errors.length > 0) console.warn('[Admin] Warnings:', uploadRes.errors.join(' | '));
+            console.log(`[Links] Updated all Discord links to ${WEBSITE_URL}.`);
           }
         }
       } catch (err) {
@@ -1293,14 +1323,22 @@ client.on(Events.GuildMemberAdd, async (member) => {
         `▸ 📜  Read the rules in ${rulesRef}\n` +
         `▸ 🖼️  Browse verified builds in ${showcaseRef}\n` +
         `▸ 🛒  Place a custom order in ${orderRef}\n` +
-        `▸ 🌐  Live Showcase: [Click here](${WEBSITE_URL})`
+        `▸ 🌐  Live Showcase Website: ${WEBSITE_URL}`
     )
     .setThumbnail(member.user.displayAvatarURL({ extension: 'png', size: 256 }))
     .setFooter({ text: `${SHOP_NAME}  •  Member #${member.guild.memberCount}` })
     .setTimestamp();
 
+  const welcomeRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setLabel('View Live Showcase')
+      .setStyle(ButtonStyle.Link)
+      .setURL(WEBSITE_URL)
+      .setEmoji('🌐')
+  );
+
   await welcomeChannel
-    .send({ content: `👋 Welcome ${member}!`, embeds: [welcomeEmbed] })
+    .send({ content: `👋 Welcome ${member}! Check out our live gallery: ${WEBSITE_URL}`, embeds: [welcomeEmbed], components: [welcomeRow] })
     .catch((err) => console.warn('[Welcome] Could not send welcome message:', err.message));
 });
 
