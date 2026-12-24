@@ -1,0 +1,19 @@
+{
+  "name": "artist-selvam-bot-daemon",
+  "version": "1.0.0",
+  "description": "Always-on Discord bot daemon for Artist Selvam on Vercel Daemons",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js",
+    "check": "node --check bot.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@vercel/blob": "^3.0.1",
+    "@vercel/oidc": "^6.0.8",
+    "discord.js": "^14.19.3",
+    "dotenv": "^16.5.0"
+  }
+}

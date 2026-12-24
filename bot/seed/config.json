@@ -1,0 +1,21 @@
+{
+  "setupCompleted": true,
+  "setupGuildId": "1585710546043273408",
+  "avatarApplied": false,
+  "ticketCounter": 0,
+  "roles": {
+    "adminRoleId": "1585766638144196698",
+    "customerRoleId": "1585766641701101608",
+    "vipRoleId": "1585766643760496781"
+  },
+  "channels": {
+    "welcomeId": "1585766650496557187",
+    "rulesId": "1585766652299972690",
+    "pricingId": "1585766654908833834",
+    "showcaseId": "1585766657836585040",
+    "generalId": "1585766661896667328",
+    "orderHereId": "1585766667013726263",
+    "activeOrdersCategoryId": "1585766669924434024",
+    "orderLogsId": "1585766674119000199"
+  }
+}

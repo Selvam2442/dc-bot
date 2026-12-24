@@ -2,15 +2,18 @@
   "name": "artist-selvam-bot",
   "version": "1.0.0",
   "description": "Discord bot and live showcase website for Artist Selvam Minecraft map art business",
-  "main": "index.js",
+  "main": "local-runner.js",
   "scripts": {
-    "start": "node index.js",
-    "check": "node --check index.js"
+    "start": "node local-runner.js",
+    "bot": "node bot/bot.js",
+    "check": "node --check local-runner.js && node --check bot/bot.js && node --check api/orders.js && node --check api/health.js"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   },
   "dependencies": {
+    "@vercel/blob": "^3.0.1",
+    "@vercel/oidc": "^6.0.8",
     "discord.js": "^14.19.3",
     "dotenv": "^16.5.0",
     "express": "^4.21.2"
