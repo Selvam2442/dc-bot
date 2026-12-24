@@ -860,8 +860,12 @@
 
       function safeUrl(url, fallback) {
         if (typeof url !== 'string' || !url.trim()) return fallback;
+        const trimmed = url.trim();
+        if (trimmed.startsWith('/api/image?')) {
+          return trimmed;
+        }
         try {
-          const parsed = new URL(url.trim());
+          const parsed = new URL(trimmed);
           if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
             return parsed.href;
           }
@@ -1032,7 +1036,11 @@
 
           const buyerHandle = document.createElement('div');
           buyerHandle.className = 'buyer-username';
-          buyerHandle.textContent = `@${buyer.username || 'unknown'}`;
+          if (buyer.id === 'external') {
+            buyerHandle.textContent = 'Verified Client';
+          } else {
+            buyerHandle.textContent = `@${buyer.username || 'unknown'}`;
+          }
 
           buyerMeta.append(buyerDisplay, buyerHandle);
           buyerRow.append(avatar, buyerMeta);

@@ -4,7 +4,7 @@ require('dotenv').config();
 
 const fs = require('fs');
 const path = require('path');
-const { get, put } = require('@vercel/blob');
+const { del, get, put } = require('@vercel/blob');
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -43,7 +43,7 @@ const OWNER_ID = (process.env.OWNER_ID || '').trim();
 const SHOP_NAME = (process.env.SHOP_NAME || 'Artist Selvam').trim();
 const WEBSITE_URL = (process.env.WEBSITE_URL || 'https://dc-bot-rho.vercel.app').trim();
 const TARGET_BOT_NAME = "selvam's slave";
-const PREMIUM_STYLE_VERSION = 3;
+const PREMIUM_STYLE_VERSION = 4;
 
 const HAS_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 
@@ -80,6 +80,7 @@ const DEFAULT_CONFIG = {
     generalVcId: null,
     privateVcId: null,
     createVcId: null,
+    uploadImagesId: null,
   },
 };
 
@@ -141,9 +142,11 @@ function mergeConfig(raw) {
 
 function mergeOrders(raw) {
   const base = raw && typeof raw === 'object' ? raw : {};
+  const orders = Array.isArray(base.orders) ? base.orders : [];
   return {
-    totalOrders: Number(base.totalOrders) || 0,
-    orders: Array.isArray(base.orders) ? base.orders : [],
+    totalOrders: Number(base.totalOrders) || orders.length,
+    nextOrderNumber: Number(base.nextOrderNumber) || 0,
+    orders,
   };
 }
 
@@ -366,24 +369,81 @@ function buildTicketActionRow({ claimDisabled = false, claimedBy = null } = {}) 
   );
 }
 
+async function persistAttachmentToBlob(attachment, prefix = 'showcase-images') {
+  if (!attachment || !attachment.url) throw new Error('No image attachment received.');
+  const contentType = attachment.contentType || 'image/png';
+  if (!contentType.startsWith('image/')) {
+    throw new Error('Please upload an image file (PNG, JPG, WebP, or GIF).');
+  }
+  const resp = await fetch(attachment.url);
+  if (!resp.ok) {
+    throw new Error(`Failed to download uploaded image (HTTP ${resp.status}).`);
+  }
+  const buffer = Buffer.from(await resp.arrayBuffer());
+  const rawExt = path.extname(attachment.name || '').toLowerCase().replace(/[^.a-z0-9]/g, '');
+  const ext = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(rawExt) ? rawExt : '.png';
+  const key = `${prefix}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
+
+  if (!HAS_BLOB) {
+    // Fallback when running locally without Vercel Blob
+    return { imageUrl: attachment.url, imageBlobKey: null };
+  }
+
+  await put(key, buffer, {
+    access: 'private',
+    addRandomSuffix: false,
+    allowOverwrite: true,
+    contentType,
+  });
+
+  const baseUrl = WEBSITE_URL.replace(/\/$/, '');
+  return {
+    imageUrl: `${baseUrl}/api/image?key=${encodeURIComponent(key)}`,
+    imageBlobKey: key,
+  };
+}
+
+function buildExternalBuyerSnapshot(name) {
+  const cleanName = String(name || 'Client').trim().slice(0, 64) || 'Client';
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'client';
+  return {
+    id: 'external',
+    username: slug,
+    displayName: cleanName,
+    avatarUrl: 'https://cdn.discordapp.com/embed/avatars/1.png',
+  };
+}
+
 async function recordCompletedOrder({
   guild,
   config,
   buyerUser,
+  buyerName,
   buyerFallbackId,
   title,
   size,
   style,
   deliveryFormat,
   imageUrl,
+  imageBlobKey,
   notes,
   staffUser,
 }) {
   const ordersData = await loadOrders();
-  const nextNumber = ordersData.totalOrders + 1;
+  const maxExisting = ordersData.orders.reduce((max, o) => {
+    const m = String(o.orderId || '').match(/(\d+)$/);
+    return m ? Math.max(max, Number(m[1])) : max;
+  }, 0);
+  const nextNumber = Math.max(maxExisting, Number(ordersData.nextOrderNumber) || 0, ordersData.totalOrders) + 1;
   const orderId = formatOrderId(nextNumber);
   const completedAt = new Date().toISOString();
-  const buyer = getBuyerSnapshot(buyerUser, buyerFallbackId);
+  const buyer = buyerUser
+    ? getBuyerSnapshot(buyerUser, buyerFallbackId)
+    : buyerName
+      ? buildExternalBuyerSnapshot(buyerName)
+      : getBuyerSnapshot(null, buyerFallbackId);
+
+  const isDiscordBuyer = /^\d{15,22}$/.test(buyer.id);
 
   const newOrder = {
     orderId,
@@ -392,16 +452,18 @@ async function recordCompletedOrder({
     style: String(style || 'Custom').trim(),
     deliveryFormat: String(deliveryFormat || 'Custom').trim(),
     imageUrl: String(imageUrl).trim(),
+    imageBlobKey: imageBlobKey || null,
     notes: notes ? String(notes).trim() : '',
     completedAt,
     buyer,
   };
 
-  ordersData.totalOrders = nextNumber;
   ordersData.orders.unshift(newOrder);
+  ordersData.totalOrders = ordersData.orders.length;
+  ordersData.nextOrderNumber = nextNumber;
   await saveOrders(ordersData);
 
-  if (guild && config.roles.vipRoleId && buyer.id && /^\d{15,22}$/.test(buyer.id)) {
+  if (guild && config.roles.vipRoleId && isDiscordBuyer) {
     try {
       const buyerMember = await guild.members.fetch(buyer.id);
       if (buyerMember && !buyerMember.roles.cache.has(config.roles.vipRoleId)) {
@@ -412,17 +474,17 @@ async function recordCompletedOrder({
     }
   }
 
-  const buyerMention = /^\d{15,22}$/.test(buyer.id) ? `<@${buyer.id}>` : buyer.displayName;
+  const buyerLabel = isDiscordBuyer ? `<@${buyer.id}> (\`@${buyer.username}\`)` : `**${buyer.displayName}**`;
   const showcaseEmbed = new EmbedBuilder()
     .setColor(COLORS.red)
     .setTitle(`🖼️ ${newOrder.title}`)
-    .setDescription(`Another custom Minecraft map art piece completed for ${buyerMention} (**@${buyer.username}**)!`)
+    .setDescription(`Another custom Minecraft map art piece completed for ${buyerLabel}!`)
     .addFields(
       { name: 'Order ID', value: `\`${newOrder.orderId}\``, inline: true },
       { name: 'Map Size', value: `\`${newOrder.size}\``, inline: true },
       { name: 'Style', value: `\`${newOrder.style}\``, inline: true },
       { name: 'Delivery', value: `\`${newOrder.deliveryFormat}\``, inline: true },
-      { name: 'Client', value: `${buyerMention} (\`@${buyer.username}\`)`, inline: true },
+      { name: 'Client', value: buyerLabel, inline: true },
       { name: 'Total Orders', value: `\`#${ordersData.totalOrders}\``, inline: true }
     )
     .setImage(newOrder.imageUrl)
@@ -438,7 +500,7 @@ async function recordCompletedOrder({
   if (showcaseChannel) {
     await showcaseChannel
       .send({
-        content: /^\d{15,22}$/.test(buyer.id) ? `🎉 Completed commission for <@${buyer.id}>!` : undefined,
+        content: isDiscordBuyer ? `🎉 Completed commission for <@${buyer.id}>!` : undefined,
         embeds: [showcaseEmbed],
       })
       .catch((err) => console.error('[Showcase] Failed to post:', err.message));
@@ -451,7 +513,7 @@ async function recordCompletedOrder({
       { name: 'Artwork', value: newOrder.title, inline: true },
       { name: 'Size / Style', value: `${newOrder.size} • ${newOrder.style}`, inline: true },
       { name: 'Delivery', value: newOrder.deliveryFormat, inline: true },
-      { name: 'Buyer', value: `${buyerMention} (\`@${buyer.username}\`)`, inline: true },
+      { name: 'Buyer', value: buyerLabel, inline: true },
       {
         name: 'Completed By',
         value: staffUser ? `<@${staffUser.id}> (\`@${staffUser.username}\`)` : 'System',
@@ -479,11 +541,8 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('addorder')
-    .setDescription('Manually add a completed map art order to #showcase and the website.')
+    .setDescription('Add a completed map art order (upload image directly + server user or plain buyer name).')
     .setDMPermission(false)
-    .addUserOption((opt) =>
-      opt.setName('buyer').setDescription('Discord user who purchased the map art').setRequired(true)
-    )
     .addStringOption((opt) =>
       opt.setName('title').setDescription('Artwork title').setRequired(true).setMaxLength(100)
     )
@@ -500,8 +559,21 @@ const commands = [
           { name: 'Staircase', value: 'Staircase' }
         )
     )
+    .addAttachmentOption((opt) =>
+      opt.setName('image').setDescription('Upload finished map art image directly (no URL needed!)').setRequired(false)
+    )
     .addStringOption((opt) =>
-      opt.setName('image_url').setDescription('Direct http/https link to finished map art image').setRequired(true)
+      opt.setName('image_url').setDescription('Or paste a direct http/https image link').setRequired(false)
+    )
+    .addUserOption((opt) =>
+      opt.setName('buyer').setDescription('Buyer in this Discord server (optional if using buyer_name)').setRequired(false)
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName('buyer_name')
+        .setDescription('Plain buyer name if they are not in your server (e.g. Steve)')
+        .setRequired(false)
+        .setMaxLength(64)
     )
     .addStringOption((opt) =>
       opt
@@ -512,6 +584,27 @@ const commands = [
     )
     .addStringOption((opt) =>
       opt.setName('notes').setDescription('Optional commission notes').setRequired(false).setMaxLength(500)
+    ),
+
+  new SlashCommandBuilder()
+    .setName('deleteorder')
+    .setDescription('Delete an order from the website and #showcase by Order ID.')
+    .setDMPermission(false)
+    .addStringOption((opt) =>
+      opt.setName('order_id').setDescription('Order ID to delete (e.g. AS-0001 or 1)').setRequired(true).setMaxLength(20)
+    ),
+
+  new SlashCommandBuilder()
+    .setName('listorders')
+    .setDescription('Show recent orders with their Order IDs (Admin/Owner only).')
+    .setDMPermission(false),
+
+  new SlashCommandBuilder()
+    .setName('getlink')
+    .setDescription('Upload an image and get a permanent website link (for tickets or showcase).')
+    .setDMPermission(false)
+    .addAttachmentOption((opt) =>
+      opt.setName('image').setDescription('Image file to upload permanently').setRequired(true)
     ),
 
   new SlashCommandBuilder()
@@ -1122,7 +1215,7 @@ client.once(Events.ClientReady, async (readyClient) => {
   await applyBotIdentity();
   await registerSlashCommands();
 
-  // Automatically apply any missing style upgrades (v2 rebrand / v3 Voice Lounge)
+  // Automatically apply any missing style upgrades (v2 rebrand / v3 Voice Lounge / v4 Admin Upload Channel)
   if (config.setupCompleted && (Number(config.styleVersion) || 0) < PREMIUM_STYLE_VERSION) {
     const targetGuildId = config.setupGuildId || GUILD_ID;
     if (targetGuildId) {
@@ -1141,12 +1234,17 @@ client.once(Events.ClientReady, async (readyClient) => {
             console.log(`[Rebrand] Done: ${results.length} updates applied, ${errors.length} warning(s).`);
             if (errors.length > 0) console.warn('[Rebrand] Warnings:', errors.join(' | '));
           } else {
-            console.log(`[Voice] Setting up Voice Lounge v${PREMIUM_STYLE_VERSION} for ${guild.name}...`);
-            const { results, errors } = await ensureVoiceLounge(guild, config, 'Automatic Voice Lounge v3');
+            if (currentStyle < 3) {
+              console.log(`[Voice] Setting up Voice Lounge v3 for ${guild.name}...`);
+              const voiceRes = await ensureVoiceLounge(guild, config, 'Automatic Voice Lounge v3');
+              console.log(`[Voice] Done: ${voiceRes.results.length} channel(s) created, ${voiceRes.errors.length} warning(s).`);
+            }
+            console.log(`[Admin] Setting up 📸・upload-images channel v${PREMIUM_STYLE_VERSION}...`);
+            const uploadRes = await ensureUploadImagesChannel(guild, config, 'Admin upload images channel v4');
             config.styleVersion = PREMIUM_STYLE_VERSION;
             await saveConfig(config);
-            console.log(`[Voice] Done: ${results.length} channel(s) created, ${errors.length} warning(s).`);
-            if (errors.length > 0) console.warn('[Voice] Warnings:', errors.join(' | '));
+            console.log(`[Admin] Done: ${uploadRes.results.length} update(s), ${uploadRes.errors.length} warning(s).`);
+            if (uploadRes.errors.length > 0) console.warn('[Admin] Warnings:', uploadRes.errors.join(' | '));
           }
         }
       } catch (err) {
@@ -1527,6 +1625,86 @@ async function handleSetupCommand(interaction) {
   }
 }
 
+async function ensureUploadImagesChannel(guild, config, reason = 'Admin image upload channel') {
+  const results = [];
+  const errors = [];
+  try {
+    let existing = null;
+    if (config.channels.uploadImagesId) {
+      existing =
+        guild.channels.cache.get(config.channels.uploadImagesId) ||
+        (await guild.channels.fetch(config.channels.uploadImagesId).catch(() => null));
+    }
+    if (!existing) {
+      existing = guild.channels.cache.find(
+        (c) => c.type === ChannelType.GuildText && c.name.toLowerCase().includes('upload-images')
+      );
+    }
+
+    if (!existing) {
+      const logsChannel = await resolveTextChannel(guild, config.channels.orderLogsId, 'order-logs');
+      const parentId = logsChannel ? logsChannel.parentId : undefined;
+      const overwrites = [
+        { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+        {
+          id: client.user.id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.AttachFiles,
+            PermissionFlagsBits.EmbedLinks,
+          ],
+        },
+      ];
+      if (config.roles.adminRoleId && guild.roles.cache.has(config.roles.adminRoleId)) {
+        overwrites.push({
+          id: config.roles.adminRoleId,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.AttachFiles,
+            PermissionFlagsBits.EmbedLinks,
+            PermissionFlagsBits.ManageMessages,
+          ],
+        });
+      }
+
+      existing = await guild.channels.create({
+        name: '📸・upload-images',
+        type: ChannelType.GuildText,
+        parent: parentId,
+        topic: '📸 Private admin image uploader — use /getlink to get permanent URLs or /addorder to upload directly!',
+        permissionOverwrites: overwrites,
+        reason,
+      });
+
+      const guideEmbed = new EmbedBuilder()
+        .setColor(0xff1f3d)
+        .setTitle('📸  Admin Image Upload Hub')
+        .setDescription(
+          'No more copying Discord URLs manually! You have **2 easy ways** to upload map art images permanently:\n\n' +
+            '▸ **`/addorder`** — Drag & drop the image straight into the **`image`** option (works with a Discord user OR plain `buyer_name`!).\n' +
+            '▸ **`/getlink`** — Upload an image here to get a **permanent website link** (never expires!) to paste into any order ticket modal.\n\n' +
+            '▸ **`/listorders`** — View all recent Order IDs.\n' +
+            '▸ **`/deleteorder`** — Delete any order from the website & `#🖼️・showcase` by Order ID (e.g. `AS-0001`).'
+        )
+        .setFooter({ text: `${SHOP_NAME} • Private Staff Only` })
+        .setTimestamp();
+
+      await existing.send({ embeds: [guideEmbed] }).catch(() => {});
+      results.push('Channel → #📸・upload-images');
+    }
+
+    config.channels.uploadImagesId = existing.id;
+    await saveConfig(config);
+  } catch (err) {
+    errors.push(`Upload channel: ${err.message}`);
+  }
+  return { results, errors };
+}
+
 async function handleAddOrderCommand(interaction) {
   const config = await loadConfig();
   if (!isAdminMember(interaction.member, interaction.user.id, config)) {
@@ -1536,17 +1714,33 @@ async function handleAddOrderCommand(interaction) {
     });
   }
 
-  const buyerUser = interaction.options.getUser('buyer', true);
+  const buyerUser = interaction.options.getUser('buyer');
+  const buyerName = (interaction.options.getString('buyer_name') || '').trim();
   const title = interaction.options.getString('title', true);
   const size = interaction.options.getString('size', true);
   const style = interaction.options.getString('style', true);
-  const imageUrl = interaction.options.getString('image_url', true).trim();
+  const imageAttachment = interaction.options.getAttachment('image');
+  const rawImageUrl = (interaction.options.getString('image_url') || '').trim();
   const deliveryFormat = interaction.options.getString('delivery_format') || 'Custom';
   const notes = interaction.options.getString('notes') || '';
 
-  if (!isHttpUrl(imageUrl)) {
+  if (!buyerUser && !buyerName) {
     return interaction.reply({
-      content: '❌ Please provide a valid `http://` or `https://` image URL.',
+      content: '❌ Please provide either **`buyer`** (a Discord user) or **`buyer_name`** (just type a name).',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  if (!imageAttachment && !rawImageUrl) {
+    return interaction.reply({
+      content: '❌ Please attach an image file in **`image`** OR paste a link in **`image_url`**.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  if (!imageAttachment && !isHttpUrl(rawImageUrl)) {
+    return interaction.reply({
+      content: '❌ Please provide a valid `http://` or `https://` image URL (or upload the image file directly in `image`).',
       flags: MessageFlags.Ephemeral,
     });
   }
@@ -1554,28 +1748,182 @@ async function handleAddOrderCommand(interaction) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
   try {
+    let finalImageUrl = rawImageUrl;
+    let imageBlobKey = null;
+
+    if (imageAttachment) {
+      const uploaded = await persistAttachmentToBlob(imageAttachment, 'showcase-images');
+      finalImageUrl = uploaded.imageUrl;
+      imageBlobKey = uploaded.imageBlobKey;
+    }
+
     const { order, totalOrders } = await recordCompletedOrder({
       guild: interaction.guild,
       config,
-      buyerUser,
-      buyerFallbackId: buyerUser.id,
+      buyerUser: buyerUser || null,
+      buyerName: buyerUser ? null : buyerName,
+      buyerFallbackId: buyerUser ? buyerUser.id : 'external',
       title,
       size,
       style,
       deliveryFormat,
-      imageUrl,
+      imageUrl: finalImageUrl,
+      imageBlobKey,
       notes,
       staffUser: interaction.user,
     });
 
+    const buyerSummary = buyerUser ? `<@${buyerUser.id}>` : `**${buyerName}**`;
     return interaction.editReply({
       content:
-        `✅ Added order **${order.orderId}** — *${order.title}* for <@${buyerUser.id}>.\n` +
-        `• Synced live to the website (Total completed orders: **${totalOrders}**).`,
+        `✅ Added order **${order.orderId}** — *${order.title}* for ${buyerSummary}.\n` +
+        `• Image saved permanently & synced live to ${WEBSITE_URL} (Total orders: **${totalOrders}**).`,
     });
   } catch (err) {
     console.error('[AddOrder] Error:', err);
     return interaction.editReply({ content: `❌ Failed to add order: \`${err.message}\`` });
+  }
+}
+
+async function handleDeleteOrderCommand(interaction) {
+  const config = await loadConfig();
+  if (!isAdminMember(interaction.member, interaction.user.id, config)) {
+    return interaction.reply({
+      content: '⛔ Unauthorized. Only Owner / Admin staff can use `/deleteorder`.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const rawId = interaction.options.getString('order_id', true).trim().toUpperCase();
+  const normalizedId = /^\d+$/.test(rawId) ? formatOrderId(Number(rawId)) : rawId;
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const ordersData = await loadOrders();
+  const idx = ordersData.orders.findIndex((o) => String(o.orderId || '').toUpperCase() === normalizedId);
+
+  if (idx === -1) {
+    return interaction.editReply({
+      content: `❌ Order \`${normalizedId}\` not found. Use \`/listorders\` to check existing Order IDs.`,
+    });
+  }
+
+  const [removed] = ordersData.orders.splice(idx, 1);
+  ordersData.totalOrders = ordersData.orders.length;
+  await saveOrders(ordersData);
+
+  // Clean up stored image blob if it was uploaded through the bot
+  if (HAS_BLOB && removed.imageBlobKey) {
+    await del(removed.imageBlobKey).catch((err) => {
+      console.warn('[DeleteOrder] Could not delete image blob:', err.message);
+    });
+  }
+
+  // Try removing the matching bot embed from #🖼️・showcase
+  let showcaseDeleted = false;
+  const showcaseCh = await resolveTextChannel(interaction.guild, config.channels.showcaseId, 'showcase');
+  if (showcaseCh) {
+    try {
+      const msgs = await showcaseCh.messages.fetch({ limit: 50 });
+      for (const msg of msgs.values()) {
+        if (msg.author.id !== client.user.id) continue;
+        const embedText = JSON.stringify(msg.embeds.map((e) => e.toJSON()));
+        if (embedText.includes(removed.orderId)) {
+          await msg.delete().catch(() => {});
+          showcaseDeleted = true;
+          break;
+        }
+      }
+    } catch (err) {
+      console.warn('[DeleteOrder] Could not scan #showcase:', err.message);
+    }
+  }
+
+  await logToOrderLogs(
+    interaction.guild,
+    config,
+    new EmbedBuilder()
+      .setColor(COLORS.darkRed)
+      .setTitle(`🗑️ Order Deleted • ${removed.orderId}`)
+      .addFields(
+        { name: 'Artwork', value: removed.title || 'Unknown', inline: true },
+        { name: 'Deleted By', value: `<@${interaction.user.id}>`, inline: true },
+        { name: 'Remaining Orders', value: `\`${ordersData.totalOrders}\``, inline: true }
+      )
+      .setTimestamp()
+  );
+
+  return interaction.editReply({
+    content:
+      `🗑️ Deleted order **${removed.orderId}** — *${removed.title}*.\n` +
+      `• Removed from website (${WEBSITE_URL}) • Total orders now: **${ordersData.totalOrders}**\n` +
+      `• Showcase message deleted: **${showcaseDeleted ? 'Yes' : 'Not found in last 50 messages'}**`,
+  });
+}
+
+async function handleListOrdersCommand(interaction) {
+  const config = await loadConfig();
+  if (!isAdminMember(interaction.member, interaction.user.id, config)) {
+    return interaction.reply({
+      content: '⛔ Unauthorized. Only Owner / Admin staff can use `/listorders`.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const ordersData = await loadOrders();
+  if (!ordersData.orders.length) {
+    return interaction.editReply({ content: '📭 No orders yet. Use `/addorder` to add your first map art piece!' });
+  }
+
+  const lines = ordersData.orders.slice(0, 15).map((o) => {
+    const buyerName = (o.buyer && (o.buyer.displayName || o.buyer.username)) || 'Client';
+    return `• \`${o.orderId}\` — **${o.title}** (${o.size} • ${o.style}) — *${buyerName}*`;
+  });
+
+  const embed = new EmbedBuilder()
+    .setColor(0xff1f3d)
+    .setTitle(`📋 Recent Orders (${ordersData.totalOrders} total)`)
+    .setDescription(lines.join('\n') + (ordersData.orders.length > 15 ? `\n\n_...and ${ordersData.orders.length - 15} more on the website._` : ''))
+    .setFooter({ text: 'Use /deleteorder order_id:<ID> to remove any entry' })
+    .setTimestamp();
+
+  return interaction.editReply({ embeds: [embed] });
+}
+
+async function handleGetLinkCommand(interaction) {
+  const config = await loadConfig();
+  if (!isAdminMember(interaction.member, interaction.user.id, config)) {
+    return interaction.reply({
+      content: '⛔ Unauthorized. Only Owner / Admin staff can use `/getlink`.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const attachment = interaction.options.getAttachment('image', true);
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  try {
+    const { imageUrl } = await persistAttachmentToBlob(attachment, 'showcase-images');
+
+    const uploadCh = await resolveTextChannel(interaction.guild, config.channels.uploadImagesId, 'upload-images');
+    if (uploadCh) {
+      const logEmbed = new EmbedBuilder()
+        .setColor(0xff1f3d)
+        .setTitle('📸 Permanent Image Uploaded')
+        .setDescription(`Uploaded by <@${interaction.user.id}>\n\`\`\`\n${imageUrl}\n\`\`\``)
+        .setImage(imageUrl)
+        .setTimestamp();
+      await uploadCh.send({ embeds: [logEmbed] }).catch(() => {});
+    }
+
+    return interaction.editReply({
+      content: `✅ **Permanent link ready (copy & paste into any ticket modal!):**\n\`\`\`\n${imageUrl}\n\`\`\``,
+    });
+  } catch (err) {
+    console.error('[GetLink] Error:', err);
+    return interaction.editReply({ content: `❌ Failed to upload image: \`${err.message}\`` });
   }
 }
 
@@ -2228,6 +2576,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.isChatInputCommand()) {
       if (interaction.commandName === 'setup') return await handleSetupCommand(interaction);
       if (interaction.commandName === 'addorder') return await handleAddOrderCommand(interaction);
+      if (interaction.commandName === 'deleteorder') return await handleDeleteOrderCommand(interaction);
+      if (interaction.commandName === 'listorders') return await handleListOrdersCommand(interaction);
+      if (interaction.commandName === 'getlink') return await handleGetLinkCommand(interaction);
       if (interaction.commandName === 'announce') return await handleAnnounceCommand(interaction);
       if (interaction.commandName === 'rebrand') return await handleRebrandCommand(interaction);
     } else if (interaction.isButton()) {
