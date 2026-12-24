@@ -43,7 +43,7 @@ const OWNER_ID = (process.env.OWNER_ID || '').trim();
 const SHOP_NAME = (process.env.SHOP_NAME || 'Artist Selvam').trim();
 const WEBSITE_URL = (process.env.WEBSITE_URL || 'https://dc-bot-rho.vercel.app').trim();
 const TARGET_BOT_NAME = "selvam's slave";
-const PREMIUM_STYLE_VERSION = 2;
+const PREMIUM_STYLE_VERSION = 3;
 
 const HAS_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 
@@ -76,6 +76,10 @@ const DEFAULT_CONFIG = {
     orderHereId: null,
     activeOrdersCategoryId: null,
     orderLogsId: null,
+    voiceCategoryId: null,
+    generalVcId: null,
+    privateVcId: null,
+    createVcId: null,
   },
 };
 
@@ -545,7 +549,11 @@ const commands = [
 // Discord Client Setup
 // ---------------------------------------------------------------------------
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildVoiceStates,
+  ],
 });
 
 let heartbeatTimer = null;
@@ -733,7 +741,7 @@ async function applyPremiumStyle(guild, config, reason = 'Premium server rebrand
     try {
       const role = guild.roles.cache.get(plan.id) || (await guild.roles.fetch(plan.id));
       if (role) {
-        await role.edit({ name: plan.name, color: plan.color, hoist: true }, reason);
+        await role.edit({ name: plan.name, colors: { primaryColor: plan.color }, hoist: true }, reason);
         results.push(`Role → ${plan.name}`);
       }
     } catch (err) {
@@ -837,8 +845,231 @@ async function applyPremiumStyle(guild, config, reason = 'Premium server rebrand
     await orderHereCh.send(buildOrderDeskPayload()).catch((err) => errors.push(`Order embed: ${err.message}`));
   }
 
+  const voiceRes = await ensureVoiceLounge(guild, config, reason);
+  results.push(...voiceRes.results);
+  errors.push(...voiceRes.errors);
+
   config.styleVersion = PREMIUM_STYLE_VERSION;
   await saveConfig(config);
+
+  return { results, errors };
+}
+
+function buildTempVcControls(ownerId, { isLocked = true, isHidden = false } = {}) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`vc_toggle_lock:${ownerId}`)
+      .setLabel(isLocked ? 'Unlock VC' : 'Lock VC')
+      .setStyle(isLocked ? ButtonStyle.Success : ButtonStyle.Secondary)
+      .setEmoji(isLocked ? '🔓' : '🔒'),
+    new ButtonBuilder()
+      .setCustomId(`vc_toggle_hide:${ownerId}`)
+      .setLabel(isHidden ? 'Show VC' : 'Hide VC')
+      .setStyle(isHidden ? ButtonStyle.Primary : ButtonStyle.Secondary)
+      .setEmoji(isHidden ? '👁️' : '🙈'),
+    new ButtonBuilder()
+      .setCustomId(`vc_delete:${ownerId}`)
+      .setLabel('Delete VC')
+      .setStyle(ButtonStyle.Danger)
+      .setEmoji('🗑️')
+  );
+}
+
+async function ensureVoiceLounge(guild, config, reason = 'Voice Lounge setup') {
+  const results = [];
+  const errors = [];
+  const everyoneId = guild.roles.everyone.id;
+  const botId = client.user.id;
+  const adminRoleId =
+    config.roles.adminRoleId && guild.roles.cache.has(config.roles.adminRoleId)
+      ? config.roles.adminRoleId
+      : null;
+
+  const findExisting = async (id, predicate) => {
+    if (id) {
+      const cached = guild.channels.cache.get(id);
+      if (cached) return cached;
+      try {
+        return await guild.channels.fetch(id);
+      } catch {
+        // Fall through
+      }
+    }
+    return guild.channels.cache.find(predicate) || null;
+  };
+
+  try {
+    let voiceCategory = await findExisting(
+      config.channels.voiceCategoryId,
+      (c) => c.type === ChannelType.GuildCategory && c.name.toUpperCase().includes('VOICE LOUNGE')
+    );
+
+    if (!voiceCategory) {
+      voiceCategory = await guild.channels.create({
+        name: '🎙️ ┃ VOICE LOUNGE',
+        type: ChannelType.GuildCategory,
+        permissionOverwrites: [
+          {
+            id: everyoneId,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.Connect,
+              PermissionFlagsBits.Speak,
+              PermissionFlagsBits.Stream,
+            ],
+          },
+          {
+            id: botId,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.Connect,
+              PermissionFlagsBits.Speak,
+              PermissionFlagsBits.ManageChannels,
+              PermissionFlagsBits.MoveMembers,
+              PermissionFlagsBits.SendMessages,
+              PermissionFlagsBits.EmbedLinks,
+            ],
+          },
+        ],
+        reason,
+      });
+      results.push('Category → 🎙️ ┃ VOICE LOUNGE');
+    } else if (voiceCategory.name !== '🎙️ ┃ VOICE LOUNGE') {
+      await voiceCategory.edit({ name: '🎙️ ┃ VOICE LOUNGE' }, reason).catch(() => {});
+    }
+    config.channels.voiceCategoryId = voiceCategory.id;
+
+    // 1. Open General VC
+    let generalVc = await findExisting(
+      config.channels.generalVcId,
+      (c) => c.type === ChannelType.GuildVoice && c.name.toLowerCase().includes('general-vc')
+    );
+    if (!generalVc) {
+      generalVc = await guild.channels.create({
+        name: '🔊・general-vc',
+        type: ChannelType.GuildVoice,
+        parent: voiceCategory.id,
+        permissionOverwrites: [
+          {
+            id: everyoneId,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.Connect,
+              PermissionFlagsBits.Speak,
+              PermissionFlagsBits.Stream,
+            ],
+          },
+          {
+            id: botId,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.Connect,
+              PermissionFlagsBits.ManageChannels,
+            ],
+          },
+        ],
+        reason,
+      });
+      results.push('Voice → 🔊・general-vc');
+    }
+    config.channels.generalVcId = generalVc.id;
+
+    // 2. Private Locked VC (visible with padlock, Owner/Admin + VIP Collector allowed)
+    let privateVc = await findExisting(
+      config.channels.privateVcId,
+      (c) => c.type === ChannelType.GuildVoice && c.name.toLowerCase().includes('private-vc')
+    );
+    if (!privateVc) {
+      const privateOverwrites = [
+        {
+          id: everyoneId,
+          allow: [PermissionFlagsBits.ViewChannel],
+          deny: [PermissionFlagsBits.Connect],
+        },
+        {
+          id: botId,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.Connect,
+            PermissionFlagsBits.Speak,
+            PermissionFlagsBits.ManageChannels,
+            PermissionFlagsBits.MoveMembers,
+          ],
+        },
+      ];
+      if (adminRoleId) {
+        privateOverwrites.push({
+          id: adminRoleId,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.Connect,
+            PermissionFlagsBits.Speak,
+            PermissionFlagsBits.Stream,
+            PermissionFlagsBits.MoveMembers,
+            PermissionFlagsBits.MuteMembers,
+            PermissionFlagsBits.DeafenMembers,
+          ],
+        });
+      }
+      if (config.roles.vipRoleId && guild.roles.cache.has(config.roles.vipRoleId)) {
+        privateOverwrites.push({
+          id: config.roles.vipRoleId,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.Connect,
+            PermissionFlagsBits.Speak,
+            PermissionFlagsBits.Stream,
+          ],
+        });
+      }
+      privateVc = await guild.channels.create({
+        name: '🔒・private-vc',
+        type: ChannelType.GuildVoice,
+        parent: voiceCategory.id,
+        permissionOverwrites: privateOverwrites,
+        reason,
+      });
+      results.push('Voice → 🔒・private-vc');
+    }
+    config.channels.privateVcId = privateVc.id;
+
+    // 3. Join-to-Create VC (people join here to automatically spawn a new private locked VC)
+    let createVc = await findExisting(
+      config.channels.createVcId,
+      (c) => c.type === ChannelType.GuildVoice && c.name.toLowerCase().includes('create-vc')
+    );
+    if (!createVc) {
+      createVc = await guild.channels.create({
+        name: '➕・create-vc',
+        type: ChannelType.GuildVoice,
+        parent: voiceCategory.id,
+        userLimit: 1,
+        permissionOverwrites: [
+          {
+            id: everyoneId,
+            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect],
+            deny: [PermissionFlagsBits.Speak],
+          },
+          {
+            id: botId,
+            allow: [
+              PermissionFlagsBits.ViewChannel,
+              PermissionFlagsBits.Connect,
+              PermissionFlagsBits.MoveMembers,
+              PermissionFlagsBits.ManageChannels,
+            ],
+          },
+        ],
+        reason,
+      });
+      results.push('Voice → ➕・create-vc');
+    }
+    config.channels.createVcId = createVc.id;
+
+    await saveConfig(config);
+  } catch (err) {
+    errors.push(`Voice Lounge: ${err.message}`);
+  }
 
   return { results, errors };
 }
@@ -891,7 +1122,7 @@ client.once(Events.ClientReady, async (readyClient) => {
   await applyBotIdentity();
   await registerSlashCommands();
 
-  // Automatically apply the v2 premium emoji rebrand once if setup is complete
+  // Automatically apply any missing style upgrades (v2 rebrand / v3 Voice Lounge)
   if (config.setupCompleted && (Number(config.styleVersion) || 0) < PREMIUM_STYLE_VERSION) {
     const targetGuildId = config.setupGuildId || GUILD_ID;
     if (targetGuildId) {
@@ -899,16 +1130,24 @@ client.once(Events.ClientReady, async (readyClient) => {
         const guild =
           readyClient.guilds.cache.get(targetGuildId) || (await readyClient.guilds.fetch(targetGuildId));
         if (guild) {
-          console.log(`[Rebrand] Applying premium emoji style v${PREMIUM_STYLE_VERSION} to ${guild.name}...`);
-          const { results, errors } = await applyPremiumStyle(
-            guild,
-            config,
-            'Automatic premium emoji rebrand v2'
-          );
-          console.log(
-            `[Rebrand] Done: ${results.length} updates applied, ${errors.length} warning(s).`
-          );
-          if (errors.length > 0) console.warn('[Rebrand] Warnings:', errors.join(' | '));
+          const currentStyle = Number(config.styleVersion) || 0;
+          if (currentStyle < 2) {
+            console.log(`[Rebrand] Applying premium emoji style v2 to ${guild.name}...`);
+            const { results, errors } = await applyPremiumStyle(
+              guild,
+              config,
+              'Automatic premium emoji rebrand v2'
+            );
+            console.log(`[Rebrand] Done: ${results.length} updates applied, ${errors.length} warning(s).`);
+            if (errors.length > 0) console.warn('[Rebrand] Warnings:', errors.join(' | '));
+          } else {
+            console.log(`[Voice] Setting up Voice Lounge v${PREMIUM_STYLE_VERSION} for ${guild.name}...`);
+            const { results, errors } = await ensureVoiceLounge(guild, config, 'Automatic Voice Lounge v3');
+            config.styleVersion = PREMIUM_STYLE_VERSION;
+            await saveConfig(config);
+            console.log(`[Voice] Done: ${results.length} channel(s) created, ${errors.length} warning(s).`);
+            if (errors.length > 0) console.warn('[Voice] Warnings:', errors.join(' | '));
+          }
         }
       } catch (err) {
         console.warn('[Rebrand] Automatic upgrade skipped:', err.message);
@@ -1808,6 +2047,180 @@ async function handleCloseConfirm(interaction) {
 }
 
 // ---------------------------------------------------------------------------
+// Temporary Private Voice Channels (Join to Create)
+// ---------------------------------------------------------------------------
+client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
+  try {
+    const guild = newState.guild || oldState.guild;
+    if (!guild) return;
+
+    const config = await loadConfig();
+    const { voiceCategoryId, generalVcId, privateVcId, createVcId } = config.channels || {};
+    if (!voiceCategoryId) return;
+
+    // 1. User joined ➕・create-vc -> spawn a private locked VC and move them in
+    if (newState.channelId && createVcId && newState.channelId === createVcId && newState.member) {
+      const member = newState.member;
+      const safeName = String(member.displayName || member.user.username || 'user')
+        .replace(/[^a-zA-Z0-9 _-]/g, '')
+        .trim()
+        .slice(0, 20) || 'user';
+
+      const overwrites = [
+        {
+          id: guild.roles.everyone.id,
+          allow: [PermissionFlagsBits.ViewChannel],
+          deny: [PermissionFlagsBits.Connect],
+        },
+        {
+          id: member.id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.Connect,
+            PermissionFlagsBits.Speak,
+            PermissionFlagsBits.Stream,
+            PermissionFlagsBits.ManageChannels,
+            PermissionFlagsBits.MoveMembers,
+            PermissionFlagsBits.MuteMembers,
+            PermissionFlagsBits.DeafenMembers,
+          ],
+        },
+        {
+          id: client.user.id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.Connect,
+            PermissionFlagsBits.Speak,
+            PermissionFlagsBits.ManageChannels,
+            PermissionFlagsBits.MoveMembers,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.EmbedLinks,
+          ],
+        },
+      ];
+
+      if (config.roles.adminRoleId && guild.roles.cache.has(config.roles.adminRoleId)) {
+        overwrites.push({
+          id: config.roles.adminRoleId,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.Connect,
+            PermissionFlagsBits.Speak,
+            PermissionFlagsBits.Stream,
+            PermissionFlagsBits.MoveMembers,
+            PermissionFlagsBits.ManageChannels,
+          ],
+        });
+      }
+
+      const tempVc = await guild.channels.create({
+        name: `🔒・${safeName}'s vc`,
+        type: ChannelType.GuildVoice,
+        parent: voiceCategoryId,
+        permissionOverwrites: overwrites,
+        reason: `Temporary private VC created for ${member.user.tag}`,
+      });
+
+      await member.voice.setChannel(tempVc, 'Moved to personal private voice channel').catch(() => {});
+
+      const vcEmbed = new EmbedBuilder()
+        .setColor(0xff1f3d)
+        .setTitle('🔒 Your Private Voice Channel')
+        .setDescription(
+          `Welcome <@${member.id}>! This room is currently **locked** so only you and staff can join.\n\n` +
+            'Use the buttons below to **Unlock/Lock**, **Hide/Show**, or **Delete** this VC.\n' +
+            'It will also **auto-delete** automatically once everyone leaves.'
+        )
+        .setFooter({ text: `${SHOP_NAME} • Voice Lounge` })
+        .setTimestamp();
+
+      await tempVc
+        .send({ embeds: [vcEmbed], components: [buildTempVcControls(member.id, { isLocked: true, isHidden: false })] })
+        .catch(() => {});
+    }
+
+    // 2. Delete empty temporary VC when the last person leaves
+    const leftChannel = oldState.channel;
+    if (
+      leftChannel &&
+      leftChannel.type === ChannelType.GuildVoice &&
+      leftChannel.parentId === voiceCategoryId &&
+      leftChannel.id !== generalVcId &&
+      leftChannel.id !== privateVcId &&
+      leftChannel.id !== createVcId &&
+      leftChannel.members.size === 0
+    ) {
+      await leftChannel.delete('Temporary voice channel is empty').catch(() => {});
+    }
+  } catch (err) {
+    console.warn('[Voice] VoiceStateUpdate error:', err.message);
+  }
+});
+
+async function handleTempVcButton(interaction) {
+  const [action, ownerId] = interaction.customId.split(':');
+  const config = await loadConfig();
+  const channel = interaction.channel;
+
+  if (!channel || channel.type !== ChannelType.GuildVoice) {
+    return interaction.reply({
+      content: '⚠️ This button only works inside your temporary voice channel.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const allowed = interaction.user.id === ownerId || isAdminMember(interaction.member, interaction.user.id, config);
+  if (!allowed) {
+    return interaction.reply({
+      content: '⛔ Only the creator of this voice channel (or staff) can control it.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const everyoneOverwrite = channel.permissionOverwrites.cache.get(interaction.guild.roles.everyone.id);
+  const currentlyLocked = everyoneOverwrite ? everyoneOverwrite.deny.has(PermissionFlagsBits.Connect) : true;
+  const currentlyHidden = everyoneOverwrite ? everyoneOverwrite.deny.has(PermissionFlagsBits.ViewChannel) : false;
+
+  if (action === 'vc_delete') {
+    await interaction.reply({ content: '🗑️ Deleting voice channel...', flags: MessageFlags.Ephemeral });
+    return channel.delete(`Deleted by ${interaction.user.tag}`).catch(() => {});
+  }
+
+  let nextLocked = currentlyLocked;
+  let nextHidden = currentlyHidden;
+
+  if (action === 'vc_toggle_lock') {
+    nextLocked = !currentlyLocked;
+    await channel.permissionOverwrites.edit(interaction.guild.roles.everyone.id, {
+      Connect: nextLocked ? false : true,
+    });
+    const baseName = channel.name.replace(/^[🔒🔓]・/, '');
+    await channel.edit({ name: `${nextLocked ? '🔒' : '🔓'}・${baseName}` }).catch(() => {});
+  } else if (action === 'vc_toggle_hide') {
+    nextHidden = !currentlyHidden;
+    await channel.permissionOverwrites.edit(interaction.guild.roles.everyone.id, {
+      ViewChannel: nextHidden ? false : true,
+    });
+  }
+
+  await interaction.update({
+    components: [buildTempVcControls(ownerId, { isLocked: nextLocked, isHidden: nextHidden })],
+  });
+
+  await interaction.followUp({
+    content:
+      action === 'vc_toggle_lock'
+        ? nextLocked
+          ? '🔒 Voice channel is now **Locked**.'
+          : '🔓 Voice channel is now **Unlocked** — anyone can join!'
+        : nextHidden
+          ? '🙈 Voice channel is now **Hidden** from `@everyone`.'
+          : '👁️ Voice channel is now **Visible** to `@everyone`.',
+    flags: MessageFlags.Ephemeral,
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Interaction Router
 // ---------------------------------------------------------------------------
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -1818,6 +2231,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
       if (interaction.commandName === 'announce') return await handleAnnounceCommand(interaction);
       if (interaction.commandName === 'rebrand') return await handleRebrandCommand(interaction);
     } else if (interaction.isButton()) {
+      if (
+        interaction.customId.startsWith('vc_toggle_lock:') ||
+        interaction.customId.startsWith('vc_toggle_hide:') ||
+        interaction.customId.startsWith('vc_delete:')
+      ) {
+        return await handleTempVcButton(interaction);
+      }
       if (interaction.customId === 'open_order_modal') return await handleOpenOrderModal(interaction);
       if (interaction.customId === 'ticket_claim') return await handleClaimTicket(interaction);
       if (interaction.customId === 'ticket_complete') return await handleCompleteButton(interaction);
