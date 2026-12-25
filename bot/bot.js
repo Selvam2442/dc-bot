@@ -1273,13 +1273,15 @@ async function ensureImagePermissions(guild, config) {
   const activeCatId = config.channels.activeOrdersCategoryId;
   if (activeCatId) {
     try {
-      await guild.channels.fetch();
-      for (const ch of guild.channels.cache.values()) {
-        if (ch.parentId !== activeCatId || !ch.isTextBased()) continue;
-        for (const ow of ch.permissionOverwrites.cache.values()) {
-          if (ow.id === everyoneId) continue;
+      const fetchedChannels = await guild.channels.fetch();
+      const ticketChannels = [...fetchedChannels.values()].filter(
+        (ch) => ch && ch.parentId === activeCatId && ch.isTextBased()
+      );
+      for (const ch of ticketChannels) {
+        const owIds = [...ch.permissionOverwrites.cache.keys()].filter((id) => id !== everyoneId);
+        for (const owId of owIds) {
           await ch.permissionOverwrites
-            .edit(ow.id, { AttachFiles: true, EmbedLinks: true, SendMessages: true })
+            .edit(owId, { AttachFiles: true, EmbedLinks: true, SendMessages: true })
             .catch(() => {});
         }
         updated.push(`Ticket #${ch.name} images ON`);
