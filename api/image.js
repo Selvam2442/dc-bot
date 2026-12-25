@@ -6,8 +6,9 @@ module.exports = async function handler(req, res) {
   try {
     const key = typeof req.query.key === 'string' ? req.query.key.trim() : '';
 
-    // Only allow serving uploaded showcase images
-    if (!key || !key.startsWith('showcase-images/') || key.includes('..') || key.includes('\\')) {
+    // Only allow serving uploaded showcase and ticket reference images
+    const allowedPrefix = key.startsWith('showcase-images/') || key.startsWith('ticket-refs/');
+    if (!key || !allowedPrefix || key.includes('..') || key.includes('\\')) {
       res.status(400).json({ error: 'Invalid image key' });
       return;
     }

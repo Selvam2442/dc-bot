@@ -13,7 +13,9 @@ const {
   Client,
   EmbedBuilder,
   Events,
+  FileUploadBuilder,
   GatewayIntentBits,
+  LabelBuilder,
   MessageFlags,
   ModalBuilder,
   PermissionFlagsBits,
@@ -43,7 +45,7 @@ const OWNER_ID = (process.env.OWNER_ID || '').trim();
 const SHOP_NAME = (process.env.SHOP_NAME || 'Artist Selvam').trim();
 const WEBSITE_URL = (process.env.WEBSITE_URL || 'https://selvam-map-arts.vercel.app').trim().replace(/\/+$/, '');
 const TARGET_BOT_NAME = "selvam's slave";
-const PREMIUM_STYLE_VERSION = 5;
+const PREMIUM_STYLE_VERSION = 6;
 
 const HAS_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 
@@ -356,6 +358,11 @@ function buildTicketActionRow({ claimDisabled = false, claimedBy = null } = {}) 
       .setStyle(ButtonStyle.Success)
       .setEmoji('✅'),
     new ButtonBuilder()
+      .setCustomId('ticket_attach_image')
+      .setLabel('Attach Image')
+      .setStyle(ButtonStyle.Secondary)
+      .setEmoji('📎'),
+    new ButtonBuilder()
       .setCustomId('ticket_claim')
       .setLabel(claimedBy ? `Claimed by ${claimedBy.slice(0, 20)}` : 'Claim Ticket')
       .setStyle(ButtonStyle.Primary)
@@ -605,6 +612,17 @@ const commands = [
     .setDMPermission(false)
     .addAttachmentOption((opt) =>
       opt.setName('image').setDescription('Image file to upload permanently').setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
+    .setName('attach')
+    .setDescription('Attach and send an image nicely in this chat or order ticket.')
+    .setDMPermission(false)
+    .addAttachmentOption((opt) =>
+      opt.setName('image').setDescription('Image file to share').setRequired(true)
+    )
+    .addStringOption((opt) =>
+      opt.setName('caption').setDescription('Optional note or description').setRequired(false).setMaxLength(500)
     ),
 
   new SlashCommandBuilder()
@@ -1191,6 +1209,204 @@ async function handleRebrandCommand(interaction) {
   return interaction.editReply({ content: reply.slice(0, 1950) });
 }
 
+async function ensureImagePermissions(guild, config) {
+  const updated = [];
+  const errors = [];
+  const everyoneId = guild.roles.everyone.id;
+
+  // 1. Ensure #💬・general and its parent category explicitly allow AttachFiles & EmbedLinks for everyone
+  try {
+    const generalCh = await resolveTextChannel(guild, config.channels.generalId, 'general');
+    if (generalCh) {
+      await generalCh.permissionOverwrites.edit(everyoneId, {
+        ViewChannel: true,
+        SendMessages: true,
+        ReadMessageHistory: true,
+        AttachFiles: true,
+        EmbedLinks: true,
+      });
+      updated.push('#general (AttachFiles + EmbedLinks ON)');
+
+      if (generalCh.parent) {
+        await generalCh.parent.permissionOverwrites
+          .edit(everyoneId, {
+            ViewChannel: true,
+            SendMessages: true,
+            ReadMessageHistory: true,
+            AttachFiles: true,
+            EmbedLinks: true,
+          })
+          .catch(() => {});
+      }
+    }
+  } catch (err) {
+    errors.push(`#general perms: ${err.message}`);
+  }
+
+  // 2. Ensure Voice Lounge general/private VCs allow attaching images in VC chat
+  for (const vcId of [config.channels.generalVcId, config.channels.privateVcId]) {
+    if (!vcId) continue;
+    try {
+      const vc = guild.channels.cache.get(vcId) || (await guild.channels.fetch(vcId).catch(() => null));
+      if (!vc) continue;
+      if (vcId === config.channels.generalVcId) {
+        await vc.permissionOverwrites.edit(everyoneId, {
+          AttachFiles: true,
+          EmbedLinks: true,
+          SendMessages: true,
+        });
+        updated.push('#general-vc chat images ON');
+      } else if (config.roles.vipRoleId && guild.roles.cache.has(config.roles.vipRoleId)) {
+        await vc.permissionOverwrites.edit(config.roles.vipRoleId, {
+          AttachFiles: true,
+          EmbedLinks: true,
+          SendMessages: true,
+        });
+        updated.push('#private-vc chat images ON');
+      }
+    } catch (err) {
+      errors.push(`VC ${vcId}: ${err.message}`);
+    }
+  }
+
+  // 3. Ensure every open ticket channel under ACTIVE ORDERS allows buyer & staff to attach images
+  const activeCatId = config.channels.activeOrdersCategoryId;
+  if (activeCatId) {
+    try {
+      await guild.channels.fetch();
+      for (const ch of guild.channels.cache.values()) {
+        if (ch.parentId !== activeCatId || !ch.isTextBased()) continue;
+        for (const ow of ch.permissionOverwrites.cache.values()) {
+          if (ow.id === everyoneId) continue;
+          await ch.permissionOverwrites
+            .edit(ow.id, { AttachFiles: true, EmbedLinks: true, SendMessages: true })
+            .catch(() => {});
+        }
+        updated.push(`Ticket #${ch.name} images ON`);
+      }
+    } catch (err) {
+      errors.push(`Active ticket perms: ${err.message}`);
+    }
+  }
+
+  return { updated, errors };
+}
+
+async function handleAttachCommand(interaction) {
+  const attachment = interaction.options.getAttachment('image', true);
+  const caption = (interaction.options.getString('caption') || '').trim();
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  try {
+    const isTicket =
+      interaction.channel &&
+      interaction.channel.parentId === (await loadConfig()).channels.activeOrdersCategoryId;
+    const prefix = isTicket ? 'ticket-refs' : 'ticket-refs';
+    const { imageUrl } = await persistAttachmentToBlob(attachment, prefix);
+
+    const embed = new EmbedBuilder()
+      .setColor(0xff1f3d)
+      .setAuthor({
+        name: interaction.user.globalName || interaction.user.username,
+        iconURL: interaction.user.displayAvatarURL({ extension: 'png', size: 64 }),
+      })
+      .setImage(imageUrl)
+      .setFooter({ text: `${SHOP_NAME} • Attached Image` })
+      .setTimestamp();
+
+    if (caption) embed.setDescription(caption);
+
+    await interaction.channel.send({ embeds: [embed] });
+    return interaction.editReply({ content: '✅ Image sent in this channel!' });
+  } catch (err) {
+    console.error('[Attach] Error:', err);
+    return interaction.editReply({ content: `❌ Could not attach image: \`${err.message}\`` });
+  }
+}
+
+async function handleTicketAttachButton(interaction) {
+  const config = await loadConfig();
+  const meta = parseTicketTopic(interaction.channel.topic);
+  const allowed =
+    isAdminMember(interaction.member, interaction.user.id, config) || meta.buyerId === interaction.user.id;
+
+  if (!allowed) {
+    return interaction.reply({
+      content: '⛔ Only the ticket buyer or Owner / Admin staff can attach images to this ticket.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const modal = new ModalBuilder()
+    .setCustomId('ticket_attach_modal')
+    .setTitle('Attach Image to Order Ticket')
+    .addLabelComponents(
+      new LabelBuilder()
+        .setLabel('Select Image File')
+        .setDescription('Upload PNG, JPG, WebP, or GIF reference/preview art')
+        .setFileUploadComponent(
+          new FileUploadBuilder()
+            .setCustomId('attach_image_file')
+            .setFileTypes('image')
+            .setMaxValues(1)
+            .setRequired(true)
+        ),
+      new LabelBuilder()
+        .setLabel('Caption / Notes (Optional)')
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('attach_caption')
+            .setStyle(TextInputStyle.Paragraph)
+            .setPlaceholder('Any notes about this reference or preview image...')
+            .setRequired(false)
+            .setMaxLength(500)
+        )
+    );
+
+  return interaction.showModal(modal);
+}
+
+async function handleTicketAttachModalSubmit(interaction) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  let uploaded = null;
+  try {
+    const files = interaction.fields.getUploadedFiles('attach_image_file');
+    if (files && files.size > 0) uploaded = files.first();
+  } catch {
+    uploaded = null;
+  }
+
+  if (!uploaded) {
+    return interaction.editReply({ content: '❌ No image file was uploaded. Please try again.' });
+  }
+
+  const caption = (interaction.fields.getTextInputValue('attach_caption') || '').trim();
+
+  try {
+    const { imageUrl } = await persistAttachmentToBlob(uploaded, 'ticket-refs');
+
+    const embed = new EmbedBuilder()
+      .setColor(0xff1f3d)
+      .setTitle('📎 Image Attached')
+      .setAuthor({
+        name: interaction.user.globalName || interaction.user.username,
+        iconURL: interaction.user.displayAvatarURL({ extension: 'png', size: 64 }),
+      })
+      .setImage(imageUrl)
+      .setFooter({ text: `${SHOP_NAME} • Saved permanently for this ticket` })
+      .setTimestamp();
+
+    if (caption) embed.setDescription(caption);
+
+    await interaction.channel.send({ embeds: [embed] });
+    return interaction.editReply({ content: '✅ Image uploaded and posted in your ticket!' });
+  } catch (err) {
+    console.error('[TicketAttach] Error:', err);
+    return interaction.editReply({ content: `❌ Failed to upload image: \`${err.message}\`` });
+  }
+}
+
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(`[Daemon] Logged in as ${readyClient.user.tag} (${readyClient.user.id})`);
   console.log(`[Storage] Vercel Blob enabled: ${HAS_BLOB}`);
@@ -1244,37 +1460,43 @@ client.once(Events.ClientReady, async (readyClient) => {
               const uploadRes = await ensureUploadImagesChannel(guild, config, 'Admin upload images channel v4');
               console.log(`[Admin] Done: ${uploadRes.results.length} update(s), ${uploadRes.errors.length} warning(s).`);
             }
-            console.log(`[Links] Refreshing website URL links to ${WEBSITE_URL} (v${PREMIUM_STYLE_VERSION})...`);
-            const welcomeCh = await resolveTextChannel(guild, config.channels.welcomeId, 'welcome');
-            if (welcomeCh) {
-              await welcomeCh
-                .setTopic(`✨ Welcome to ${SHOP_NAME} — Custom Minecraft Map Art Studio • ${WEBSITE_URL}`)
-                .catch(() => {});
+            if (currentStyle < 5) {
+              console.log(`[Links] Refreshing website URL links to ${WEBSITE_URL} (v5)...`);
+              const welcomeCh = await resolveTextChannel(guild, config.channels.welcomeId, 'welcome');
+              if (welcomeCh) {
+                await welcomeCh
+                  .setTopic(`✨ Welcome to ${SHOP_NAME} — Custom Minecraft Map Art Studio • ${WEBSITE_URL}`)
+                  .catch(() => {});
+              }
+              const showcaseCh = await resolveTextChannel(guild, config.channels.showcaseId, 'showcase');
+              if (showcaseCh) {
+                await showcaseCh
+                  .setTopic(`🖼️ Verified completed map art • Live website gallery: ${WEBSITE_URL}`)
+                  .catch(() => {});
+              }
+              const rulesCh = await resolveTextChannel(guild, config.channels.rulesId, 'rules');
+              if (rulesCh) {
+                await clearOldBotMessages(rulesCh, client.user.id);
+                await rulesCh.send({ embeds: [buildRulesEmbed()] }).catch(() => {});
+              }
+              const pricingCh = await resolveTextChannel(guild, config.channels.pricingId, 'pricing');
+              if (pricingCh) {
+                await clearOldBotMessages(pricingCh, client.user.id);
+                await pricingCh.send({ embeds: [buildPricingEmbed(config.channels.orderHereId)] }).catch(() => {});
+              }
+              const orderHereCh = await resolveTextChannel(guild, config.channels.orderHereId, 'order-here');
+              if (orderHereCh) {
+                await clearOldBotMessages(orderHereCh, client.user.id);
+                await orderHereCh.send(buildOrderDeskPayload()).catch(() => {});
+              }
+              console.log(`[Links] Updated all Discord links to ${WEBSITE_URL}.`);
             }
-            const showcaseCh = await resolveTextChannel(guild, config.channels.showcaseId, 'showcase');
-            if (showcaseCh) {
-              await showcaseCh
-                .setTopic(`🖼️ Verified completed map art • Live website gallery: ${WEBSITE_URL}`)
-                .catch(() => {});
-            }
-            const rulesCh = await resolveTextChannel(guild, config.channels.rulesId, 'rules');
-            if (rulesCh) {
-              await clearOldBotMessages(rulesCh, client.user.id);
-              await rulesCh.send({ embeds: [buildRulesEmbed()] }).catch(() => {});
-            }
-            const pricingCh = await resolveTextChannel(guild, config.channels.pricingId, 'pricing');
-            if (pricingCh) {
-              await clearOldBotMessages(pricingCh, client.user.id);
-              await pricingCh.send({ embeds: [buildPricingEmbed(config.channels.orderHereId)] }).catch(() => {});
-            }
-            const orderHereCh = await resolveTextChannel(guild, config.channels.orderHereId, 'order-here');
-            if (orderHereCh) {
-              await clearOldBotMessages(orderHereCh, client.user.id);
-              await orderHereCh.send(buildOrderDeskPayload()).catch(() => {});
-            }
+            console.log(`[Perms] Enabling image/file attachments in chat & tickets (v${PREMIUM_STYLE_VERSION})...`);
+            const permRes = await ensureImagePermissions(guild, config);
             config.styleVersion = PREMIUM_STYLE_VERSION;
             await saveConfig(config);
-            console.log(`[Links] Updated all Discord links to ${WEBSITE_URL}.`);
+            console.log(`[Perms] Done: ${permRes.updated.join(', ') || 'checked'}, ${permRes.errors.length} warning(s).`);
+            if (permRes.errors.length > 0) console.warn('[Perms] Warnings:', permRes.errors.join(' | '));
           }
         }
       } catch (err) {
@@ -2010,46 +2232,59 @@ async function handleAnnounceCommand(interaction) {
 async function handleOpenOrderModal(interaction) {
   const modal = new ModalBuilder()
     .setCustomId('order_ticket_modal')
-    .setTitle(`New ${SHOP_NAME} Order`.slice(0, 45));
-
-  modal.addComponents(
-    new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('map_size')
+    .setTitle(`New ${SHOP_NAME} Order`.slice(0, 45))
+    .addLabelComponents(
+      new LabelBuilder()
         .setLabel('Map Size')
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder('e.g. 1x1, 2x2, 3x2, 4x3')
-        .setRequired(true)
-        .setMaxLength(40)
-    ),
-    new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('map_style')
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('map_size')
+            .setStyle(TextInputStyle.Short)
+            .setPlaceholder('e.g. 1x1, 2x2, 3x2, 4x3')
+            .setRequired(true)
+            .setMaxLength(40)
+        ),
+      new LabelBuilder()
         .setLabel('Style (Flat or Staircase)')
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder('Flat or Staircase')
-        .setRequired(true)
-        .setMaxLength(30)
-    ),
-    new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('delivery_format')
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('map_style')
+            .setStyle(TextInputStyle.Short)
+            .setPlaceholder('Flat or Staircase')
+            .setRequired(true)
+            .setMaxLength(30)
+        ),
+      new LabelBuilder()
         .setLabel('Delivery Format')
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder('In-game, .litematic, .nbt, or world download')
-        .setRequired(true)
-        .setMaxLength(60)
-    ),
-    new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('ref_notes')
-        .setLabel('Reference Image Link & Notes')
-        .setStyle(TextInputStyle.Paragraph)
-        .setPlaceholder('Paste an image URL plus any colors, framing, or deadline notes.')
-        .setRequired(false)
-        .setMaxLength(1000)
-    )
-  );
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('delivery_format')
+            .setStyle(TextInputStyle.Short)
+            .setPlaceholder('In-game, .litematic, .nbt, or world download')
+            .setRequired(true)
+            .setMaxLength(60)
+        ),
+      new LabelBuilder()
+        .setLabel('Reference Image (Optional)')
+        .setDescription('Upload your reference image directly from your device')
+        .setFileUploadComponent(
+          new FileUploadBuilder()
+            .setCustomId('ref_image_file')
+            .setFileTypes('image')
+            .setMaxValues(1)
+            .setRequired(false)
+        ),
+      new LabelBuilder()
+        .setLabel('Reference Link & Notes')
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('ref_notes')
+            .setStyle(TextInputStyle.Paragraph)
+            .setPlaceholder('Or paste an image URL plus colors, framing, or deadline notes.')
+            .setRequired(false)
+            .setMaxLength(1000)
+        )
+    );
 
   return interaction.showModal(modal);
 }
@@ -2064,7 +2299,18 @@ async function handleOrderModalSubmit(interaction) {
   const mapStyle = interaction.fields.getTextInputValue('map_style').trim();
   const deliveryFormat = interaction.fields.getTextInputValue('delivery_format').trim();
   const refNotes = interaction.fields.getTextInputValue('ref_notes').trim();
-  const refUrl = extractFirstUrl(refNotes);
+  let refUrl = extractFirstUrl(refNotes);
+
+  // Save uploaded reference image permanently to Vercel Blob if provided
+  try {
+    const files = interaction.fields.getUploadedFiles('ref_image_file');
+    if (files && files.size > 0) {
+      const uploaded = await persistAttachmentToBlob(files.first(), 'ticket-refs');
+      refUrl = uploaded.imageUrl;
+    }
+  } catch (err) {
+    console.warn('[Ticket] Could not persist reference image:', err.message);
+  }
 
   config.ticketCounter = (Number(config.ticketCounter) || 0) + 1;
   const ticketNum = String(config.ticketCounter).padStart(4, '0');
@@ -2251,36 +2497,48 @@ async function handleCompleteButton(interaction) {
 
   const modal = new ModalBuilder()
     .setCustomId('complete_order_modal')
-    .setTitle('Mark Order Complete & Showcase');
-
-  modal.addComponents(
-    new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('artwork_title')
+    .setTitle('Mark Order Complete & Showcase')
+    .addLabelComponents(
+      new LabelBuilder()
         .setLabel('Artwork Title')
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder('e.g. Cyberpunk Samurai Portrait')
-        .setRequired(true)
-        .setMaxLength(100)
-    ),
-    new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('finished_image_url')
-        .setLabel('Finished Image URL (http/https)')
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder('https://...')
-        .setRequired(true)
-        .setMaxLength(500)
-    ),
-    new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('completion_notes')
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('artwork_title')
+            .setStyle(TextInputStyle.Short)
+            .setPlaceholder('e.g. Cyberpunk Samurai Portrait')
+            .setRequired(true)
+            .setMaxLength(100)
+        ),
+      new LabelBuilder()
+        .setLabel('Finished Image (Upload File)')
+        .setDescription('Upload finished map art directly (no URL needed!)')
+        .setFileUploadComponent(
+          new FileUploadBuilder()
+            .setCustomId('finished_image_file')
+            .setFileTypes('image')
+            .setMaxValues(1)
+            .setRequired(false)
+        ),
+      new LabelBuilder()
+        .setLabel('Or Finished Image URL')
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('finished_image_url')
+            .setStyle(TextInputStyle.Short)
+            .setPlaceholder('https://... (leave empty if uploading file above)')
+            .setRequired(false)
+            .setMaxLength(500)
+        ),
+      new LabelBuilder()
         .setLabel('Optional Notes')
-        .setStyle(TextInputStyle.Paragraph)
-        .setRequired(false)
-        .setMaxLength(500)
-    )
-  );
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('completion_notes')
+            .setStyle(TextInputStyle.Paragraph)
+            .setRequired(false)
+            .setMaxLength(500)
+        )
+    );
 
   return interaction.showModal(modal);
 }
@@ -2295,12 +2553,20 @@ async function handleCompleteModalSubmit(interaction) {
   }
 
   const title = interaction.fields.getTextInputValue('artwork_title').trim();
-  const imageUrl = interaction.fields.getTextInputValue('finished_image_url').trim();
-  const notes = interaction.fields.getTextInputValue('completion_notes').trim();
+  const rawImageUrl = (interaction.fields.getTextInputValue('finished_image_url') || '').trim();
+  const notes = (interaction.fields.getTextInputValue('completion_notes') || '').trim();
 
-  if (!isHttpUrl(imageUrl)) {
+  let uploadedFile = null;
+  try {
+    const files = interaction.fields.getUploadedFiles('finished_image_file');
+    if (files && files.size > 0) uploadedFile = files.first();
+  } catch {
+    uploadedFile = null;
+  }
+
+  if (!uploadedFile && !isHttpUrl(rawImageUrl)) {
     return interaction.reply({
-      content: '❌ Please enter a valid `http://` or `https://` URL.',
+      content: '❌ Please either **upload an image file** OR enter a valid `http://` or `https://` URL.',
       flags: MessageFlags.Ephemeral,
     });
   }
@@ -2318,6 +2584,14 @@ async function handleCompleteModalSubmit(interaction) {
   }
 
   try {
+    let finalImageUrl = rawImageUrl;
+    let imageBlobKey = null;
+    if (uploadedFile) {
+      const uploaded = await persistAttachmentToBlob(uploadedFile, 'showcase-images');
+      finalImageUrl = uploaded.imageUrl;
+      imageBlobKey = uploaded.imageBlobKey;
+    }
+
     const { order, totalOrders } = await recordCompletedOrder({
       guild: interaction.guild,
       config,
@@ -2327,7 +2601,8 @@ async function handleCompleteModalSubmit(interaction) {
       size: meta.size,
       style: meta.style,
       deliveryFormat: meta.format,
-      imageUrl,
+      imageUrl: finalImageUrl,
+      imageBlobKey,
       notes,
       staffUser: interaction.user,
     });
@@ -2617,6 +2892,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       if (interaction.commandName === 'deleteorder') return await handleDeleteOrderCommand(interaction);
       if (interaction.commandName === 'listorders') return await handleListOrdersCommand(interaction);
       if (interaction.commandName === 'getlink') return await handleGetLinkCommand(interaction);
+      if (interaction.commandName === 'attach') return await handleAttachCommand(interaction);
       if (interaction.commandName === 'announce') return await handleAnnounceCommand(interaction);
       if (interaction.commandName === 'rebrand') return await handleRebrandCommand(interaction);
     } else if (interaction.isButton()) {
@@ -2628,6 +2904,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         return await handleTempVcButton(interaction);
       }
       if (interaction.customId === 'open_order_modal') return await handleOpenOrderModal(interaction);
+      if (interaction.customId === 'ticket_attach_image') return await handleTicketAttachButton(interaction);
       if (interaction.customId === 'ticket_claim') return await handleClaimTicket(interaction);
       if (interaction.customId === 'ticket_complete') return await handleCompleteButton(interaction);
       if (interaction.customId === 'ticket_close') return await handleCloseTicket(interaction);
@@ -2638,6 +2915,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } else if (interaction.isModalSubmit()) {
       if (interaction.customId === 'order_ticket_modal') return await handleOrderModalSubmit(interaction);
       if (interaction.customId === 'complete_order_modal') return await handleCompleteModalSubmit(interaction);
+      if (interaction.customId === 'ticket_attach_modal') return await handleTicketAttachModalSubmit(interaction);
     }
   } catch (err) {
     console.error('[Interaction] Unhandled error:', err);
