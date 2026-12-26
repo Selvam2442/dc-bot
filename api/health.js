@@ -3,7 +3,7 @@
 const { loadBotStatus } = require('../lib/store');
 
 module.exports = async function handler(req, res) {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 's-maxage=30, stale-while-revalidate=60');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   try {

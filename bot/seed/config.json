@@ -2,7 +2,8 @@
   "setupCompleted": true,
   "setupGuildId": "1585710546043273408",
   "avatarApplied": false,
-  "ticketCounter": 0,
+  "styleVersion": 6,
+  "ticketCounter": 10,
   "roles": {
     "adminRoleId": "1585766638144196698",
     "customerRoleId": "1585766641701101608",

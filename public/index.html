@@ -781,7 +781,7 @@
         </div>
         <div class="stat-card">
           <div class="stat-label">Live Sync Interval</div>
-          <div class="stat-value">15s</div>
+          <div class="stat-value">60s</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">Supported Formats</div>
@@ -833,7 +833,7 @@
 
   <script>
     (function () {
-      const REFRESH_INTERVAL_MS = 15000;
+      const REFRESH_INTERVAL_MS = 60000;
       const FALLBACK_AVATAR = 'https://cdn.discordapp.com/embed/avatars/0.png';
 
       let cachedOrders = [];
@@ -1081,11 +1081,11 @@
           cachedOrders = Array.isArray(data.orders) ? data.orders : [];
           renderOrders();
 
-          lastSyncText.textContent = `Last synced at ${new Date().toLocaleTimeString()} • Auto-refreshes every 15s`;
+          lastSyncText.textContent = `Last synced at ${new Date().toLocaleTimeString()} • Auto-refreshes every 60s`;
         } catch (err) {
           botStatusPill.classList.remove('online');
           botStatusText.textContent = 'Sync Error';
-          lastSyncText.textContent = `Could not reach /api/orders (${err.message}). Retrying in 15s…`;
+          lastSyncText.textContent = `Could not reach /api/orders (${err.message}). Retrying in 60s…`;
         }
       }
 

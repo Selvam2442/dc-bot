@@ -153,56 +153,50 @@ function mergeOrders(raw) {
 }
 
 async function loadConfig() {
+  if (memoryConfig) return memoryConfig;
   if (HAS_BLOB) {
     const remote = await readBlobJson(BLOB_CONFIG_KEY);
     if (remote) {
       memoryConfig = mergeConfig(remote);
       return memoryConfig;
     }
-    const seed = mergeConfig(readSeedJson(SEED_CONFIG_PATH, DEFAULT_CONFIG));
-    memoryConfig = seed;
-    await writeBlobJson(BLOB_CONFIG_KEY, seed).catch((err) => {
-      console.warn('[Blob] Could not seed config.json:', err.message);
-    });
-    return seed;
   }
-  if (!memoryConfig) {
-    memoryConfig = mergeConfig(readSeedJson(SEED_CONFIG_PATH, DEFAULT_CONFIG));
-  }
+  memoryConfig = mergeConfig(readSeedJson(SEED_CONFIG_PATH, DEFAULT_CONFIG));
   return memoryConfig;
 }
 
 async function saveConfig(config) {
   memoryConfig = mergeConfig(config);
   if (HAS_BLOB) {
-    await writeBlobJson(BLOB_CONFIG_KEY, memoryConfig);
+    try {
+      await writeBlobJson(BLOB_CONFIG_KEY, memoryConfig);
+    } catch (err) {
+      console.warn('[Blob] Could not save config.json (keeping in memory):', err.message);
+    }
   }
 }
 
 async function loadOrders() {
+  if (memoryOrders) return memoryOrders;
   if (HAS_BLOB) {
     const remote = await readBlobJson(BLOB_ORDERS_KEY);
     if (remote) {
       memoryOrders = mergeOrders(remote);
       return memoryOrders;
     }
-    const seed = mergeOrders(readSeedJson(SEED_ORDERS_PATH, DEFAULT_ORDERS));
-    memoryOrders = seed;
-    await writeBlobJson(BLOB_ORDERS_KEY, seed).catch((err) => {
-      console.warn('[Blob] Could not seed orders.json:', err.message);
-    });
-    return seed;
   }
-  if (!memoryOrders) {
-    memoryOrders = mergeOrders(readSeedJson(SEED_ORDERS_PATH, DEFAULT_ORDERS));
-  }
+  memoryOrders = mergeOrders(readSeedJson(SEED_ORDERS_PATH, DEFAULT_ORDERS));
   return memoryOrders;
 }
 
 async function saveOrders(ordersData) {
   memoryOrders = mergeOrders(ordersData);
   if (HAS_BLOB) {
-    await writeBlobJson(BLOB_ORDERS_KEY, memoryOrders);
+    try {
+      await writeBlobJson(BLOB_ORDERS_KEY, memoryOrders);
+    } catch (err) {
+      console.warn('[Blob] Could not save orders.json (keeping in memory):', err.message);
+    }
   }
 }
 
@@ -392,22 +386,26 @@ async function persistAttachmentToBlob(attachment, prefix = 'showcase-images') {
   const key = `${prefix}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
 
   if (!HAS_BLOB) {
-    // Fallback when running locally without Vercel Blob
     return { imageUrl: attachment.url, imageBlobKey: null };
   }
 
-  await put(key, buffer, {
-    access: 'private',
-    addRandomSuffix: false,
-    allowOverwrite: true,
-    contentType,
-  });
+  try {
+    await put(key, buffer, {
+      access: 'private',
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType,
+    });
 
-  const baseUrl = WEBSITE_URL.replace(/\/$/, '');
-  return {
-    imageUrl: `${baseUrl}/api/image?key=${encodeURIComponent(key)}`,
-    imageBlobKey: key,
-  };
+    const baseUrl = WEBSITE_URL.replace(/\/$/, '');
+    return {
+      imageUrl: `${baseUrl}/api/image?key=${encodeURIComponent(key)}`,
+      imageBlobKey: key,
+    };
+  } catch (err) {
+    console.warn('[Blob] Upload failed, falling back to Discord attachment URL:', err.message);
+    return { imageUrl: attachment.url, imageBlobKey: null };
+  }
 }
 
 function buildExternalBuyerSnapshot(name) {
@@ -1419,16 +1417,14 @@ client.once(Events.ClientReady, async (readyClient) => {
     // Non-fatal
   }
 
-  // Ensure initial state is seeded in Vercel Blob
+  // Load state into memory once on startup (no 60s write loop to protect Blob quota!)
   const [config] = await Promise.all([loadConfig(), loadOrders()]);
   await writeHeartbeat(true);
 
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
-  heartbeatTimer = setInterval(() => {
-    if (!isShuttingDown && client.isReady()) {
-      writeHeartbeat(true);
-    }
-  }, 60000);
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
 
   await applyBotIdentity();
   await registerSlashCommands();
