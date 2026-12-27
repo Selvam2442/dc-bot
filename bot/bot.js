@@ -105,28 +105,50 @@ function readSeedJson(filePath, fallback) {
   }
 }
 
+let blobBlockedUntil = 0;
+
+function isBlobAvailable() {
+  return HAS_BLOB && Date.now() >= blobBlockedUntil;
+}
+
+function markBlobError(err) {
+  const msg = String((err && err.message) || err || '').toLowerCase();
+  if (msg.includes('suspended') || msg.includes('403') || msg.includes('limits-exceeded')) {
+    if (blobBlockedUntil <= Date.now()) {
+      console.warn('[Blob] Store suspended/403 detected — enabling 1-hour circuit breaker (zero retry lag).');
+    }
+    blobBlockedUntil = Date.now() + 60 * 60 * 1000;
+  }
+}
+
 async function readBlobJson(key) {
-  if (!HAS_BLOB) return null;
+  if (!isBlobAvailable()) return null;
   try {
-    const res = await get(key, { access: 'private', useCache: false });
+    const res = await get(key, { access: 'private', useCache: true });
     if (!res || res.statusCode !== 200 || !res.stream) return null;
     const text = await new Response(res.stream).text();
     if (!text.trim()) return null;
     return JSON.parse(text);
   } catch (err) {
+    markBlobError(err);
     console.warn(`[Blob] Failed to read ${key}:`, err.message);
     return null;
   }
 }
 
 async function writeBlobJson(key, data) {
-  if (!HAS_BLOB) return;
-  await put(key, JSON.stringify(data, null, 2), {
-    access: 'private',
-    addRandomSuffix: false,
-    allowOverwrite: true,
-    contentType: 'application/json',
-  });
+  if (!isBlobAvailable()) return;
+  try {
+    await put(key, JSON.stringify(data, null, 2), {
+      access: 'private',
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: 'application/json',
+    });
+  } catch (err) {
+    markBlobError(err);
+    throw err;
+  }
 }
 
 let memoryConfig = null;
@@ -385,7 +407,7 @@ async function persistAttachmentToBlob(attachment, prefix = 'showcase-images') {
   const ext = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(rawExt) ? rawExt : '.png';
   const key = `${prefix}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
 
-  if (!HAS_BLOB) {
+  if (!isBlobAvailable()) {
     return { imageUrl: attachment.url, imageBlobKey: null };
   }
 
@@ -403,6 +425,7 @@ async function persistAttachmentToBlob(attachment, prefix = 'showcase-images') {
       imageBlobKey: key,
     };
   } catch (err) {
+    markBlobError(err);
     console.warn('[Blob] Upload failed, falling back to Discord attachment URL:', err.message);
     return { imageUrl: attachment.url, imageBlobKey: null };
   }
@@ -2298,21 +2321,32 @@ async function handleOrderModalSubmit(interaction) {
   const deliveryFormat = interaction.fields.getTextInputValue('delivery_format').trim();
   const refNotes = interaction.fields.getTextInputValue('ref_notes').trim();
   let refUrl = extractFirstUrl(refNotes);
+  let refAttachment = null;
 
-  // Save uploaded reference image permanently to Vercel Blob if provided
   try {
     const files = interaction.fields.getUploadedFiles('ref_image_file');
     if (files && files.size > 0) {
-      const uploaded = await persistAttachmentToBlob(files.first(), 'ticket-refs');
-      refUrl = uploaded.imageUrl;
+      refAttachment = files.first();
+      refUrl = refAttachment.url;
     }
-  } catch (err) {
-    console.warn('[Ticket] Could not persist reference image:', err.message);
+  } catch {
+    refAttachment = null;
   }
 
-  config.ticketCounter = (Number(config.ticketCounter) || 0) + 1;
+  // Pick a guaranteed unique ticket number even if Blob is suspended/restarted
+  let maxExistingTicket = Number(config.ticketCounter) || 0;
+  try {
+    for (const ch of guild.channels.cache.values()) {
+      const m = String(ch.name || '').match(/order-(\d+)/i);
+      if (m) maxExistingTicket = Math.max(maxExistingTicket, Number(m[1]));
+    }
+  } catch {
+    // Non-fatal
+  }
+  config.ticketCounter = maxExistingTicket + 1;
   const ticketNum = String(config.ticketCounter).padStart(4, '0');
-  await saveConfig(config);
+  // Persist asynchronously so storage never delays ticket creation
+  saveConfig(config).catch(() => {});
 
   const channelName = `🎨・order-${ticketNum}-${sanitizeChannelSlug(interaction.user.username)}`;
   const topic = [
@@ -2405,6 +2439,15 @@ async function handleOrderModalSubmit(interaction) {
       .setFooter({ text: `${SHOP_NAME} • Buyer ID: ${interaction.user.id}` })
       .setTimestamp();
 
+    if (refAttachment && isBlobAvailable()) {
+      persistAttachmentToBlob(refAttachment, 'ticket-refs')
+        .then(async (uploaded) => {
+          if (uploaded && uploaded.imageUrl) {
+            summaryEmbed.setImage(uploaded.imageUrl);
+          }
+        })
+        .catch(() => {});
+    }
     if (refUrl) summaryEmbed.setImage(refUrl);
 
     const adminPing = config.roles.adminRoleId ? `<@&${config.roles.adminRoleId}>` : '';
@@ -2413,6 +2456,8 @@ async function handleOrderModalSubmit(interaction) {
       embeds: [summaryEmbed],
       components: [buildTicketActionRow()],
     });
+
+    console.log(`[Ticket] Created #${ticketChannel.name} for ${interaction.user.tag}`);
 
     await logToOrderLogs(
       guild,
