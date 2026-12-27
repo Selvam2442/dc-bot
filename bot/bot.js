@@ -45,7 +45,9 @@ const OWNER_ID = (process.env.OWNER_ID || '').trim();
 const SHOP_NAME = (process.env.SHOP_NAME || 'Artist Selvam').trim();
 const WEBSITE_URL = (process.env.WEBSITE_URL || 'https://selvam-map-arts.vercel.app').trim().replace(/\/+$/, '');
 const TARGET_BOT_NAME = "selvam's slave";
-const PREMIUM_STYLE_VERSION = 6;
+const PREMIUM_STYLE_VERSION = 7;
+const FIXED_DELIVERY_FORMAT = 'In-game (Locked Map Copy)';
+const FIXED_MAP_SIZE = '1x1';
 
 const HAS_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 
@@ -263,7 +265,7 @@ function sanitizeTopicField(value, maxLen = 120) {
 }
 
 function parseTicketTopic(topic) {
-  const result = { buyerId: null, size: 'Custom', style: 'Custom', format: 'Custom', ticket: null };
+  const result = { buyerId: null, ign: '', size: FIXED_MAP_SIZE, style: 'Custom', format: FIXED_DELIVERY_FORMAT, ticket: null };
   if (!topic || typeof topic !== 'string') return result;
 
   for (const part of topic.split('|').map((p) => p.trim())) {
@@ -272,6 +274,7 @@ function parseTicketTopic(topic) {
     const key = part.slice(0, idx).trim().toLowerCase();
     const val = part.slice(idx + 1).trim();
     if (key === 'buyerid' && /^\d{15,22}$/.test(val)) result.buyerId = val;
+    else if (key === 'ign' && val) result.ign = val;
     else if (key === 'size' && val) result.size = val;
     else if (key === 'style' && val) result.style = val;
     else if (key === 'format' && val) result.format = val;
@@ -758,7 +761,7 @@ function buildRulesEmbed() {
       },
       {
         name: '📐  04 • Clear Reference Material',
-        value: 'Share high-resolution reference links, exact grid size (`1×1`, `2×2`, etc.), style (`Flat` / `Staircase`), and delivery format.',
+        value: 'Share your **In-Game Name (IGN)**, a clear reference image, and your preferred style (`Flat` or `Staircase`).',
       },
       {
         name: '⚡  05 • Verified Delivery & Showcase',
@@ -796,8 +799,8 @@ function buildPricingEmbed(orderHereChannelId) {
         inline: false,
       },
       {
-        name: '📦  Delivery Formats',
-        value: '▸ `In-game`  •  `.litematic`  •  `.nbt`  •  `World Download`',
+        name: '📦  Delivery Format',
+        value: '▸ **`In-game (Locked Map Copy)`** — delivered directly to your Minecraft username (IGN)',
         inline: false,
       },
       {
@@ -818,12 +821,12 @@ function buildOrderDeskPayload() {
       '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
         `Commission museum-grade Minecraft map art from **${SHOP_NAME}**.\n\n` +
         '**How It Works:**\n' +
-        '> `1️⃣`  Click **Create Order Ticket** below & fill the quick form\n' +
+        '> `1️⃣`  Click **Create Order Ticket** below, enter your **IGN** & upload your image\n' +
         '> `2️⃣`  Receive your custom quote inside a private staff channel\n' +
         '> `3️⃣`  Preview your artwork before final delivery\n' +
-        '> `4️⃣`  Get your map delivered + featured in our live showcase!\n\n' +
-        '**We Accept:** `1×1` • `2×2` • `3×2` • `Custom`  |  `Flat` & `Staircase`\n' +
-        '**Formats:** `In-game` • `.litematic` • `.nbt` • `World Download`'
+        '> `4️⃣`  Get your **locked map copy in-game** + featured in our live showcase!\n\n' +
+        '**Styles:** `Flat` & `Staircase`\n' +
+        '**Format:** `In-game (Locked Map Copy)`'
     )
     .setFooter({ text: `${SHOP_NAME}  •  Private Ticket Support  •  Verified Showcase` })
     .setTimestamp();
@@ -1512,12 +1515,33 @@ client.once(Events.ClientReady, async (readyClient) => {
               }
               console.log(`[Links] Updated all Discord links to ${WEBSITE_URL}.`);
             }
-            console.log(`[Perms] Enabling image/file attachments in chat & tickets (v${PREMIUM_STYLE_VERSION})...`);
-            const permRes = await ensureImagePermissions(guild, config);
+            if (currentStyle < 6) {
+              console.log(`[Perms] Enabling image/file attachments in chat & tickets (v6)...`);
+              const permRes = await ensureImagePermissions(guild, config);
+              console.log(`[Perms] Done: ${permRes.updated.join(', ') || 'checked'}, ${permRes.errors.length} warning(s).`);
+              if (permRes.errors.length > 0) console.warn('[Perms] Warnings:', permRes.errors.join(' | '));
+            }
+            if (currentStyle < 7) {
+              console.log(`[Panels] Refreshing rules, pricing & order desk for In-game Locked Map Copy + IGN (v7)...`);
+              const rulesCh = await resolveTextChannel(guild, config.channels.rulesId, 'rules');
+              if (rulesCh) {
+                await clearOldBotMessages(rulesCh, client.user.id);
+                await rulesCh.send({ embeds: [buildRulesEmbed()] }).catch(() => {});
+              }
+              const pricingCh = await resolveTextChannel(guild, config.channels.pricingId, 'pricing');
+              if (pricingCh) {
+                await clearOldBotMessages(pricingCh, client.user.id);
+                await pricingCh.send({ embeds: [buildPricingEmbed(config.channels.orderHereId)] }).catch(() => {});
+              }
+              const orderHereCh = await resolveTextChannel(guild, config.channels.orderHereId, 'order-here');
+              if (orderHereCh) {
+                await clearOldBotMessages(orderHereCh, client.user.id);
+                await orderHereCh.send(buildOrderDeskPayload()).catch(() => {});
+              }
+              console.log('[Panels] Updated order desk panels (v7).');
+            }
             config.styleVersion = PREMIUM_STYLE_VERSION;
             await saveConfig(config);
-            console.log(`[Perms] Done: ${permRes.updated.join(', ') || 'checked'}, ${permRes.errors.length} warning(s).`);
-            if (permRes.errors.length > 0) console.warn('[Perms] Warnings:', permRes.errors.join(' | '));
           }
         }
       } catch (err) {
@@ -2256,14 +2280,14 @@ async function handleOpenOrderModal(interaction) {
     .setTitle(`New ${SHOP_NAME} Order`.slice(0, 45))
     .addLabelComponents(
       new LabelBuilder()
-        .setLabel('Map Size')
+        .setLabel('In-Game Name (IGN)')
         .setTextInputComponent(
           new TextInputBuilder()
-            .setCustomId('map_size')
+            .setCustomId('ign')
             .setStyle(TextInputStyle.Short)
-            .setPlaceholder('e.g. 1x1, 2x2, 3x2, 4x3')
+            .setPlaceholder('Your exact Minecraft username')
             .setRequired(true)
-            .setMaxLength(40)
+            .setMaxLength(32)
         ),
       new LabelBuilder()
         .setLabel('Style (Flat or Staircase)')
@@ -2274,16 +2298,6 @@ async function handleOpenOrderModal(interaction) {
             .setPlaceholder('Flat or Staircase')
             .setRequired(true)
             .setMaxLength(30)
-        ),
-      new LabelBuilder()
-        .setLabel('Delivery Format')
-        .setTextInputComponent(
-          new TextInputBuilder()
-            .setCustomId('delivery_format')
-            .setStyle(TextInputStyle.Short)
-            .setPlaceholder('In-game, .litematic, .nbt, or world download')
-            .setRequired(true)
-            .setMaxLength(60)
         ),
       new LabelBuilder()
         .setLabel('Reference Image (Optional)')
@@ -2301,7 +2315,7 @@ async function handleOpenOrderModal(interaction) {
           new TextInputBuilder()
             .setCustomId('ref_notes')
             .setStyle(TextInputStyle.Paragraph)
-            .setPlaceholder('Or paste an image URL plus colors, framing, or deadline notes.')
+            .setPlaceholder('Or paste an image URL plus any colors, framing, or extra notes.')
             .setRequired(false)
             .setMaxLength(1000)
         )
@@ -2316,9 +2330,10 @@ async function handleOrderModalSubmit(interaction) {
   const guild = interaction.guild;
   const config = await loadConfig();
 
-  const mapSize = interaction.fields.getTextInputValue('map_size').trim();
+  const ign = interaction.fields.getTextInputValue('ign').trim();
   const mapStyle = interaction.fields.getTextInputValue('map_style').trim();
-  const deliveryFormat = interaction.fields.getTextInputValue('delivery_format').trim();
+  const deliveryFormat = FIXED_DELIVERY_FORMAT;
+  const mapSize = FIXED_MAP_SIZE;
   const refNotes = interaction.fields.getTextInputValue('ref_notes').trim();
   let refUrl = extractFirstUrl(refNotes);
   let refAttachment = null;
@@ -2351,9 +2366,10 @@ async function handleOrderModalSubmit(interaction) {
   const channelName = `🎨・order-${ticketNum}-${sanitizeChannelSlug(interaction.user.username)}`;
   const topic = [
     `buyerId:${interaction.user.id}`,
-    `size:${sanitizeTopicField(mapSize, 40)}`,
+    `ign:${sanitizeTopicField(ign, 32)}`,
+    `size:${sanitizeTopicField(mapSize, 20)}`,
     `style:${sanitizeTopicField(mapStyle, 30)}`,
-    `format:${sanitizeTopicField(deliveryFormat, 60)}`,
+    `format:${sanitizeTopicField(deliveryFormat, 40)}`,
     `ticket:${ticketNum}`,
   ]
     .join(' | ')
@@ -2427,9 +2443,9 @@ async function handleOrderModalSubmit(interaction) {
       )
       .addFields(
         { name: 'Client', value: `<@${interaction.user.id}> (\`@${interaction.user.username}\`)`, inline: true },
-        { name: 'Map Size', value: `\`${mapSize}\``, inline: true },
+        { name: 'In-Game Name (IGN)', value: `\`${ign}\``, inline: true },
         { name: 'Style', value: `\`${mapStyle}\``, inline: true },
-        { name: 'Delivery Format', value: `\`${deliveryFormat}\``, inline: true },
+        { name: 'Delivery Format', value: `\`${deliveryFormat}\``, inline: false },
         {
           name: 'Reference Link & Notes',
           value: refNotes ? refNotes.slice(0, 1024) : '_No additional notes provided._',
@@ -2468,7 +2484,7 @@ async function handleOrderModalSubmit(interaction) {
         .addFields(
           { name: 'Channel', value: `<#${ticketChannel.id}>`, inline: true },
           { name: 'Buyer', value: `<@${interaction.user.id}> (\`@${interaction.user.username}\`)`, inline: true },
-          { name: 'Size / Style', value: `${mapSize} • ${mapStyle}`, inline: true },
+          { name: 'IGN / Style', value: `${ign} • ${mapStyle}`, inline: true },
           { name: 'Delivery Format', value: deliveryFormat, inline: true }
         )
         .setTimestamp()
